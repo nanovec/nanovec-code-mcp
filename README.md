@@ -1,5 +1,7 @@
 # NanoVec MCP (`nanovec-mcp`)
 
+[![warifudev/nanovec-code-mcp MCP server](https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp/badges/score.svg)](https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp)
+
 **Cut AI coding search tokens by up to 82% for Claude Code, Antigravity, Cursor, Codex & OpenCode** — 1-call edit-impact analysis (`code_impact`), dependency tracing (`call_graph`), and multilingual code search (`code_search`) across **13 programming languages**, with zero Docker, zero GPU, and zero npm dependencies.
 
 ![NanoVec MCP vs git grep 15-second comparison demo](https://raw.githubusercontent.com/warifudev/nanovec-code-mcp/main/docs/nanovec-vs-grep-demo-en.gif)
@@ -141,6 +143,19 @@ npx -y nanovec-mcp@latest stats
 
 - **Default (`--profile core`, 4 tools — recommended)**: `code_impact`, `call_graph`, `code_search`, `code_read_range` (local, 0 quota). Simple 1-word exact lookups pair seamlessly with native `grep`.
 - **Full (`--profile full`, 16 tools)**: Adds `code_symbol`, `code_grep`, `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check` (local, 0 quota), `code_idioms`, `project_memory`, `workspace_sync`.
+
+---
+
+## Glama MCP Server Listing
+
+<a href="https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp/badges/card.svg" alt="NanoVec MCP server" />
+</a>
+
+Visit the [NanoVec MCP listing on Glama](https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp) to:
+
+- browse the server's tools and check its quality score
+- test the server online using [MCP Inspector](https://glama.ai/mcp/inspector)
 
 ---
 
