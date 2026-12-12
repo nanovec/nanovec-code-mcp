@@ -2,91 +2,82 @@
 
 [![warifudev/nanovec-code-mcp MCP server](https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp/badges/score.svg)](https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp)
 
-**Cut AI coding search tokens by up to 82% for Claude Code, Antigravity, Cursor, Codex & OpenCode** — 1-call edit-impact analysis (`code_impact`), dependency tracing (`call_graph`), and multilingual code search (`code_search`) across **13 programming languages**, with zero Docker, zero GPU, and zero npm dependencies.
+**Make your Antigravity / Claude Code limits last longer.** You typed one sentence — but your agent read half the repo to answer it. Those files don't disappear: they stay in context and get carried through every later turn, so the baggage piles up and your limits melt faster the longer the session runs.
+
+NanoVec breaks that cycle. It finds the right code in one call for Claude Code, Antigravity, Cursor, Codex, and OpenCode, so your agent spends its turns writing code instead of searching for it — and stops dragging the whole repo along.
 
 ![NanoVec MCP vs git grep 15-second comparison demo](https://raw.githubusercontent.com/warifudev/nanovec-code-mcp/main/docs/nanovec-vs-grep-demo-en.gif)
 
-### What NanoVec Does in 3 Points
-1. **Find the right code in 1 call**: Search English codebases in **English, Japanese, Chinese, Korean, or European languages** and jump directly to matching functions without multi-turn `grep` loops or whole-file dumps.
-2. **See edit impact before changing code**: List callers, references, and affected test files in 1 call across **13 programming languages** (`Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, `Swift`).
-3. **Make your AI usage limits last longer**: Cuts exploration tokens by up to **82%** with a 4-tool default profile (`359 tok` schema), local secret blocking, and `0 B` persisted on server disk.
+## Why NanoVec
 
----
+1. **Your limits last longer** — In a benchmark on unseen public OSS (`gin`, `reqwest`, `hono`), NanoVec cut net exploration tokens by **82.0%** versus `git grep` plus ±20-line reads, including tool-schema overhead ([full benchmark](./docs/PUBLIC_OSS_BENCHMARK.md)).
+2. **Find the right code in 1 call** — Search English codebases in **English, Japanese, Chinese, Korean, Spanish, French, German, and more**, and jump straight to the matching functions.
+3. **See edit impact before you change code** — One call lists callers, references, and affected test files across **13 programming languages**: `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, `Swift`.
 
-- **1-Command Setup — Try 100 Calls/Month With NO Signup**:
-  ```bash
-  npx -y nanovec-mcp@latest setup
-  ```
-  *(For Antigravity, pass `--client antigravity`.)*  
-  For supply-chain safety, `setup` automatically pins the installed version inside your project MCP config (`.mcp.json` / `.cursor/mcp.json` / `opencode.json` / `.codex/config.toml` / `~/.gemini/antigravity/mcp_config.json`; pass `--floating` if you prefer `@latest` in config) **and** appends concise AI usage rules (`AGENTS.md` / `CLAUDE.md`) without touching existing servers. API keys are saved strictly outside your repo in `~/.nanovec/credentials.json` (`0600`) — **never written in plaintext to git-tracked project files**.
-- **Proven on Unseen Public OSS (`gin`, `reqwest`, `hono`)**: **-82.0% net tokens** (including 4-tool schema overhead), **37 → 6 tool turns**, **6/6 (100%) hit rate**, **~1.8 ms** cross-lingual search vs `git grep` + ±20-line reads ([full benchmark](./docs/PUBLIC_OSS_BENCHMARK.md)).
-- **Ultra-Lean 4-Tool Default (`359 tok` schema, -75% vs 16-tool profiles)**: Focuses strictly on what plain `grep` cannot do (`code_impact`, `call_graph`, `code_search`, local `code_read_range`) so your agent keeps using native `grep` for simple 1-word lookups.
-- **Offline Security Audit (`--dry-run`)**: Verify every file that would sync and every secret blocked locally with 0 network calls.
-- **Unlock 3,000 FREE Calls/Month (1-click GitHub/Google, no card)**: https://nanovec.dev/#pricing
+No Docker, no GPU, and zero npm dependencies. Node.js 18+ is all you need.
 
----
+## Quick Setup (1 Command — No Signup to Try)
 
-## Supported Languages
-
-- **13 Programming Languages**: `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, `Swift`
-- **Multilingual Natural-Language Queries**: `English`, `日本語`, `中文`, `한국어`, `Español`, `Français`, `Deutsch` & more
-
----
-
-## Security & Privacy Guarantees
-
-- **0 External npm Dependencies**: Built 100% on Node.js built-ins (`node:fs`, `node:os`, `node:path`, `node:crypto`, `node:child_process`) so you can audit the entire client in minutes.
-- **Strict Workspace, Transport & Execution Boundaries**:
-  - Refuses to scan filesystem root (`/`, `C:\\`) or user home directory (`~`) by default.
-  - Rejects MCP `arguments.root` escapes outside the configured `--root` boundary (mitigating prompt-injection exfiltration of sibling repositories or `~/.nanovec`).
-  - Enforces HTTPS for non-loopback `--api-url` endpoints and sets `redirect: "error"` on `fetch()` so 307 redirects cannot replay upload bodies or auth headers to another origin.
-  - Strictly enforces `--profile core` (4 tools) at dispatch time; when `code_check` is enabled in `--profile full`, subprocesses receive a minimal allowlisted environment (never inheriting `NANOVEC_API_KEY`, `AWS_*`, or other secrets).
-  - Local `code_read_range` blocks `.git/` / `.hg/` / `.svn/` metadata and enforces the exact same secret path & secret content filters as cloud upload.
-  - `setup` / `init-rules` refuse to write through symlinks or corrupt unbalanced rule markers.
-- **Layered Local Secret Blocking (Path + Content + Network CLI Scan)**:
-  - Blocks `.env*`, `.envrc`, `.pgpass`, `.my.cnf`, `kubeconfig`, `.kube/config`, `*.tfstate*`, `*.pem`, `*.key`, `*.ppk`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `*.ovpn`, `*.jwk`, `*.tfvars`, `id_rsa`, `id_ed25519`, `*secret*`, `*credential*`, `.npmrc`, `.netrc`, `.pypirc`.
-  - **Content scanner** inspects file text locally (with whole-file prefilters + `mtime/size` `statCache` for fast repeat scans) and blocks private key headers (PEM / PGP / PuTTY), AWS/GitHub/Stripe/Slack/OpenAI/Anthropic/Google/npm/PyPI/HuggingFace/SendGrid/Age/Azure/JWT/GCP service-account/NanoVec keys, DB & HTTP basic-auth URLs (`https://user:pass@`), ODBC/JDBC `Password=` connection strings, **network device CLI credentials** (Cisco IOS / NEC IX / Yamaha RTX / Juniper / VyOS `password plain`, `administrator password`, `pp auth username`, `ipsec ike pre-shared-key`, `snmp-server community|host|user`, `ntp authentication-key`, `enable secret`, `crypto isakmp key`, `radius/tacacs-server key`, `neighbor ... password`, OSPF/HSRP/`key-string`, `line vty` plain passwords regardless of CR/LF endings), XML `<password>` tags, quoted passphrases, and secret assignments or object/dict literals in configs (`.cfg`/`.conf`/`.cnf`/`.ini`/`.yaml`/`.toml`/`.json`/`.properties`/`.hcl`/`.tf`), scripts, and source code (with strict ISO 639-1 locale protection so `db.yml`/`pg.json` are never skipped).
-  - Respects `.git/info/exclude`, **nested `.gitignore`** (`**/`, `[ab]`), and **`.nanovecignore`**, and reports non-UTF-8 files separately in `--dry-run`.
-  - **Out-of-repo credential storage & version pinning**: `setup` pins the installed client version by default (or `@latest` with `--floating`) and stores keys strictly in `~/.nanovec/credentials.json` (`0600`).
-- **Zero-Disk RAM Server & Per-Client Guest Isolation**: Source files never touch server SSD (`0 B` persisted). In-memory indexes wipe automatically after 60 minutes of inactivity. Guest mode enforces fail-closed per-client `X-Nanovec-Guest-Id` isolation even behind shared corporate NAT.
-- **Hybrid Local Execution (0 Cloud Quota)**: `code_read_range` and `code_check` run 100% locally.
-
----
-
-## Quick Setup (1 Command — No API Key Needed to Try!)
-
-Run inside your repository (preview first with `--dry-run`):
+Run inside your repository:
 
 ```bash
 npx -y nanovec-mcp@latest setup
 ```
 
-For **Antigravity** (writes `~/.gemini/antigravity/mcp_config.json` with your repository's absolute path):
+For Antigravity:
+
 ```bash
 npx -y nanovec-mcp@latest setup --client antigravity
 ```
 
-When ready for **3,000 FREE calls/month**, grab a free key at **https://nanovec.dev/#pricing** and save it outside git (without leaving the key in shell history):
-
-```bash
-# Recommended (avoids recording key in shell history):
-printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@latest setup --key-stdin
-
-# Or via environment variable:
-NANOVEC_API_KEY=nv_live_YOUR_API_KEY npx -y nanovec-mcp@latest setup
-```
-
-### Optional: Audit Locally or Configure Manually
-
-Inspect exactly what will be synced before connecting (0 network calls):
+Want to see exactly what would be synced before connecting? Preview locally with zero network calls:
 
 ```bash
 npx -y nanovec-mcp@latest --dry-run --root .
 ```
 
-Manual config snippets (never paste plaintext API keys into git-tracked files — save your key once to `~/.nanovec/credentials.json` via `setup --key-stdin`, or export `NANOVEC_API_KEY` in your shell):
+`setup` pins the installed version in your project MCP config (pass `--floating` if you prefer `@latest`) and appends concise AI usage rules (`AGENTS.md` / `CLAUDE.md`) without touching your existing servers. API keys are stored outside your repo in `~/.nanovec/credentials.json` (`0600`) — never in git-tracked project files.
 
-**Claude Code (`.mcp.json`) / Cursor (`.cursor/mcp.json`)**:
+Check your saved tokens and remaining quota anytime, including in keyless guest mode:
+
+```bash
+npx -y nanovec-mcp@latest stats
+```
+
+## Pricing
+
+| Plan | Calls / month | Price |
+| --- | ---: | --- |
+| Guest (no signup) | 100 | Free |
+| Free (GitHub/Google sign-in, no card) | 1,000 | Free |
+| Pro | 10,000 | $9/month |
+
+Get a free key at https://nanovec.dev/#pricing and save it outside git, without leaving it in your shell history:
+
+```bash
+printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@latest setup --key-stdin
+```
+
+## How It Works
+
+- **Default profile (`--profile core`, 4 tools)** — `code_search`, `code_impact`, `call_graph`, and local `code_read_range`. It focuses on what plain `grep` cannot do, so your agent keeps using native `grep` for simple one-word lookups.
+- **Full profile (`--profile full`, 16 tools)** — Adds `code_symbol`, `code_grep`, `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check`, `code_idioms`, `project_memory`, and `workspace_sync`.
+- **Local where it counts** — `code_read_range` and `code_check` run 100% locally and use zero cloud quota.
+
+## Security & Privacy
+
+- **Secrets are blocked locally, before upload.** The client scans file paths and contents for credentials (`.env` files, private keys, cloud/API tokens, database URLs, network-device CLI passwords, and more) and excludes matches from sync. Run `--dry-run` to verify exactly what would be sent.
+- **Your source is not stored on server disk.** Indexes live in server memory only and are wiped after 60 minutes of inactivity.
+- **Workspace boundaries are enforced.** The client refuses to scan the filesystem root or your home directory by default, rejects paths that escape the configured `--root`, and requires HTTPS for non-loopback endpoints.
+- **Zero external npm dependencies.** The client is built only on Node.js built-ins, so you can audit it in minutes.
+- **Guest isolation.** Each guest client is isolated from other guests, including behind shared corporate NAT.
+
+## Manual Configuration
+
+If you prefer to configure your client yourself instead of running `setup`:
+
+**Claude Code (`.mcp.json`) / Cursor (`.cursor/mcp.json`)**
+
 ```json
 {
   "mcpServers": {
@@ -98,14 +89,16 @@ Manual config snippets (never paste plaintext API keys into git-tracked files �
 }
 ```
 
-**OpenAI Codex CLI (`~/.codex/config.toml`)**:
+**OpenAI Codex CLI (`~/.codex/config.toml`)**
+
 ```toml
 [mcp_servers.nanovec-code]
 command = "npx"
 args = ["-y", "nanovec-mcp@latest", "--root", "."]
 ```
 
-**OpenCode (`opencode.json`)**:
+**OpenCode (`opencode.json`)**
+
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
@@ -119,32 +112,17 @@ args = ["-y", "nanovec-mcp@latest", "--root", "."]
 }
 ```
 
-**Claude Code CLI**:
+**Claude Code CLI**
+
 ```bash
 claude mcp add nanovec-code -- npx -y nanovec-mcp@latest --root .
 ```
 
-### For Manual Setup Only: Add Agent Rules (`init-rules`)
-
-*(Already handled automatically when you run `npx -y nanovec-mcp@latest setup` above.)* If you configured JSON manually, run this once so your AI agent actively uses NanoVec:
+After manual configuration, add the agent rules once so your AI actively uses NanoVec:
 
 ```bash
 npx -y nanovec-mcp@latest init-rules
 ```
-
-Check your saved tokens and remaining monthly quota anytime (works in keyless guest mode too):
-```bash
-npx -y nanovec-mcp@latest stats
-```
-
----
-
-## Tool Profiles
-
-- **Default (`--profile core`, 4 tools — recommended)**: `code_impact`, `call_graph`, `code_search`, `code_read_range` (local, 0 quota). Simple 1-word exact lookups pair seamlessly with native `grep`.
-- **Full (`--profile full`, 16 tools)**: Adds `code_symbol`, `code_grep`, `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check` (local, 0 quota), `code_idioms`, `project_memory`, `workspace_sync`.
-
----
 
 ## Glama MCP Server Listing
 
@@ -152,17 +130,12 @@ npx -y nanovec-mcp@latest stats
   <img width="380" height="200" src="https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp/badges/card.svg" alt="NanoVec MCP server" />
 </a>
 
-Visit the [NanoVec MCP listing on Glama](https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp) to:
-
-- browse the server's tools and check its quality score
-- test the server online using [MCP Inspector](https://glama.ai/mcp/inspector)
-
----
+Visit the [NanoVec MCP listing on Glama](https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp) to browse the server's tools, check its quality score, or test it online with the [MCP Inspector](https://glama.ai/mcp/inspector).
 
 ## 日本語サマリー
 
-- **特長**: Claude Code・Antigravity・Cursor・Codex の探索トークンを **最大 82% 削減**。Docker / GPU / 重量モデル不要で、**Python / TypeScript / JavaScript / Go / Rust / Java / C# / C / C++ / PHP / Ruby / Kotlin / Swift の 13 言語**に対応し、**修正前の影響調査・呼び出し関係・多言語（日本語・英語・中国語・韓国語など）からのコード検索** を 1 コマンドで追加できます。
-- **登録不要・1 コマンドで月 100 回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を 1 回実行するだけで、MCP 設定と `AGENTS.md` / `CLAUDE.md` ルール追記が一括完了します（Antigravity は `--client antigravity` 対応）。
-- **安心のローカル防御**: `.env` や秘密鍵、Cisco / NEC IX / Yamaha RTX 機器設定、空白入りパスフレーズ、JWT・トークン類をローカルで自動遮断。`--root` 境界保護・ホームディレクトリ誤送信防止・`code_read_range` 秘密遮断も標準装備し、`npx -y nanovec-mcp@latest --dry-run` で送信対象を事前確認できます（サーバーはディスク保存ゼロ・60 分でメモリ消去・共有 NAT 下でも端末単位で完全分離）。
-- **無料 3,000 回/月プラン**: 気に入ったら 1 クリック認証（GitHub / Google・クレカ不要）で月 3,000 回へ拡張可能: https://nanovec.dev/
+- **特長**: Antigravity / Claude Code の上限が長持ちします。あなたは1文しか打っていないのに、エージェントは大量のファイルを読み、その荷物を以後の毎ターン運び続けます。NanoVecはその探索を1回の検索に置き換え、荷物が積み上がるのを止めます。コード探索で消費されるトークンを、公開OSSベンチマークで最大82%削減しました。Docker / GPU / 重量モデルは不要で、13言語に対応し、多言語クエリからのコード検索と、修正前の影響調査を1コマンドで追加できます。
+- **登録不要・1コマンドで月100回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を実行するだけで、MCP設定とAI向けルール追記が完了します（Antigravityは `--client antigravity` 対応）。
+- **料金**: Guest 100回/月（登録不要）/ Free 1,000回/月（GitHub・Google認証、クレカ不要）/ Pro 10,000回/月 $9/月。
+- **安心のローカル防御**: `.env` や秘密鍵、トークン類は送信前にローカルで遮断され、`--dry-run` で送信対象を事前確認できます。ソースはサーバーのディスクに保存されず、メモリ上の索引は60分の無操作で消去されます。
 - **ライセンス**: MIT License ([LICENSE](./LICENSE))
