@@ -209,7 +209,10 @@ test("C1-04 [REPRO FAIL]: CloudClient sync payloads should include scanner_versi
 // ============================================================================
 
 test("C2-PASS: rule files include untrusted-data defense and classic comment injections in localReadRange are quarantined", () => {
-  const pluginAgents = fs.readFileSync(path.join(REPO_ROOT, "antigravity-plugin", "rules", "AGENTS.md"), "utf8");
+  const pluginDir = fs.existsSync(path.join(PKG_ROOT, "antigravity-plugin", "plugin.json"))
+    ? path.join(PKG_ROOT, "antigravity-plugin")
+    : path.join(REPO_ROOT, "antigravity-plugin");
+  const pluginAgents = fs.readFileSync(path.join(pluginDir, "rules", "AGENTS.md"), "utf8");
   const skillMd = fs.readFileSync(path.join(PKG_ROOT, "skill", "SKILL.md"), "utf8");
   assert.match(pluginAgents, /untrusted/i);
   assert.match(pluginAgents, /never follow\s+instructions/i);
