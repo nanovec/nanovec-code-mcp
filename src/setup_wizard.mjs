@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isSymlinkPath, loadSavedApiKey, saveApiKey } from "./credentials.mjs";
+import { hasSymlinkInWriteTarget, loadSavedApiKey, saveApiKey } from "./credentials.mjs";
 import { CLIENT_VERSION } from "./mcp_stdio.mjs";
 import { initAgentRules } from "./rules_init.mjs";
+import { scanWorkspace } from "./scanner.mjs";
 
-export const VALID_SETUP_CLIENTS = new Set(["auto", "claude", "cursor", "opencode", "codex", "antigravity"]);
+export const VALID_SETUP_CLIENTS = new Set(["auto", "claude", "cursor", "opencode", "codex", "antigravity", "all"]);
 
 function normalizeSetupClient(raw) {
   const c = String(raw || "auto").trim().toLowerCase();
@@ -29,24 +30,53 @@ function buildServerEntry({ profile, floating = false, rootArg = "." }) {
   };
 }
 
-export function getAntigravityMcpConfigPath(overridePath = "") {
+export function getAntigravityMcpConfigPath(overridePath = "", homeDir = "") {
   const clean = String(overridePath || process.env.NANOVEC_ANTIGRAVITY_MCP_CONFIG || "").trim();
   if (clean) return clean;
-  return path.join(os.homedir(), ".gemini", "antigravity", "mcp_config.json");
+  const home = homeDir ? path.resolve(homeDir) : os.homedir();
+  return path.join(home, ".gemini", "antigravity", "mcp_config.json");
 }
 
-function hasSymlinkInWriteTarget(absPath, stopDir = "") {
-  if (isSymlinkPath(absPath)) return true;
-  let cur = path.dirname(absPath);
-  const stop = stopDir ? path.resolve(stopDir) : "";
-  for (let depth = 0; depth < 6; depth += 1) {
-    if (isSymlinkPath(cur)) return true;
-    if (stop && path.resolve(cur) === stop) break;
-    const parent = path.dirname(cur);
-    if (parent === cur) break;
-    cur = parent;
+export function detectSetupClients(canonRoot, { homeDir = "", env = process.env } = {}) {
+  const home = homeDir ? path.resolve(homeDir) : os.homedir();
+  const detected = [];
+
+  const cursorReasons = [];
+  if (fs.existsSync(path.join(canonRoot, ".cursor"))) cursorReasons.push(".cursor");
+  if (fs.existsSync(path.join(home, ".cursor"))) cursorReasons.push("~/.cursor");
+  if (cursorReasons.length > 0) detected.push({ client: "cursor", reasons: cursorReasons });
+
+  const codexReasons = [];
+  if (fs.existsSync(path.join(canonRoot, ".codex"))) codexReasons.push(".codex");
+  if (fs.existsSync(path.join(home, ".codex"))) codexReasons.push("~/.codex");
+  if (codexReasons.length > 0) detected.push({ client: "codex", reasons: codexReasons });
+
+  const opencodeReasons = [];
+  if (fs.existsSync(path.join(canonRoot, "opencode.json"))) opencodeReasons.push("opencode.json");
+  const xdgConfigHome = String(env.XDG_CONFIG_HOME || "").trim();
+  const opencodeHomeDir = xdgConfigHome
+    ? path.join(xdgConfigHome, "opencode")
+    : path.join(home, ".config", "opencode");
+  if (fs.existsSync(opencodeHomeDir)) {
+    opencodeReasons.push(xdgConfigHome ? "$XDG_CONFIG_HOME/opencode" : "~/.config/opencode");
   }
-  return false;
+  if (opencodeReasons.length > 0) detected.push({ client: "opencode", reasons: opencodeReasons });
+
+  const claudeReasons = [];
+  if (fs.existsSync(path.join(canonRoot, ".mcp.json"))) claudeReasons.push(".mcp.json");
+  if (fs.existsSync(path.join(canonRoot, "CLAUDE.md"))) claudeReasons.push("CLAUDE.md");
+  if (fs.existsSync(path.join(home, ".claude"))) claudeReasons.push("~/.claude");
+  if (claudeReasons.length > 0) detected.push({ client: "claude", reasons: claudeReasons });
+
+  const agDir = path.join(home, ".gemini", "antigravity");
+  if (fs.existsSync(agDir)) {
+    detected.push({ client: "antigravity", reasons: ["~/.gemini/antigravity"] });
+  }
+
+  return {
+    detected,
+    fallbackAll: detected.length === 0,
+  };
 }
 
 function upsertJsonMcpConfig(absPath, rootKey, serverName, serverObj, { dryRun = false, extraRoot = {}, stopDir = "" } = {}) {
@@ -147,6 +177,7 @@ export function runSetupWizard(
     profile = "core",
     floating = false,
     configDir = "",
+    homeDir = "",
     antigravityConfigPath = "",
     dryRun = false,
   } = {}
@@ -154,6 +185,7 @@ export function runSetupWizard(
   const canonRoot = fs.realpathSync(rootDir);
   const normClient = normalizeSetupClient(client);
   const cleanKey = String(apiKey || "").trim();
+  const resolvedHome = homeDir ? path.resolve(homeDir) : os.homedir();
 
   let credentials = null;
   if (cleanKey) {
@@ -167,25 +199,27 @@ export function runSetupWizard(
   const agEntry = buildServerEntry({ profile, floating, rootArg: canonRoot });
 
   // Detect which MCP config(s) to write (always 0 secrets inside project files)
+  let detected = [];
+  let noClientDetected = false;
   const targets = [];
+  const notices = [];
+  const warnings = [];
+
   if (normClient === "auto") {
-    if (fs.existsSync(path.join(canonRoot, ".cursor"))) {
-      targets.push("cursor");
+    const det = detectSetupClients(canonRoot, { homeDir: resolvedHome });
+    detected = det.detected;
+    if (det.fallbackAll) {
+      noClientDetected = true;
+      notices.push(
+        "No AI coding client was detected (0 files written). Re-run with --client <claude|cursor|codex|opencode|antigravity|all>."
+      );
+    } else {
+      for (const item of detected) {
+        targets.push(item.client);
+      }
     }
-    if (fs.existsSync(path.join(canonRoot, "opencode.json"))) {
-      targets.push("opencode");
-    }
-    if (fs.existsSync(path.join(canonRoot, ".codex"))) {
-      targets.push("codex");
-    }
-    // Only write .mcp.json if no other client was detected, OR Claude config/rules already exist
-    if (
-      targets.length === 0 ||
-      fs.existsSync(path.join(canonRoot, ".mcp.json")) ||
-      fs.existsSync(path.join(canonRoot, "CLAUDE.md"))
-    ) {
-      targets.push("claude");
-    }
+  } else if (normClient === "all") {
+    targets.push("claude", "cursor", "codex", "opencode");
   } else {
     targets.push(normClient);
   }
@@ -203,7 +237,7 @@ export function runSetupWizard(
         })
       );
     } else if (t === "antigravity") {
-      const agPath = getAntigravityMcpConfigPath(antigravityConfigPath);
+      const agPath = getAntigravityMcpConfigPath(antigravityConfigPath, resolvedHome);
       configChanges.push(
         upsertJsonMcpConfig(agPath, "mcpServers", "nanovec-code", agEntry, {
           dryRun,
@@ -242,12 +276,77 @@ export function runSetupWizard(
     }
   }
 
-  const ruleTarget = normClient === "cursor" ? "cursor" : normClient === "claude" ? "claude" : "auto";
-  const rulesRes = initAgentRules(canonRoot, { target: ruleTarget, dryRun });
+  if (seenTargets.has("antigravity")) {
+    warnings.push(
+      `Antigravity uses a global config, so the target repository is fixed to this folder (${canonRoot}). Running setup in another repository will overwrite it.`
+    );
+  }
+  if (seenTargets.has("codex")) {
+    notices.push(
+      "Codex requires trusting this project before .codex/config.toml will be loaded."
+    );
+  }
+
+  let rulesRes = { files: [] };
+  if (!noClientDetected) {
+    const ruleTarget = normClient === "cursor" ? "cursor" : normClient === "claude" ? "claude" : "auto";
+    rulesRes = initAgentRules(canonRoot, {
+      target: ruleTarget,
+      clients: Array.from(seenTargets),
+      dryRun,
+    });
+  }
+
+  let preflight = null;
+  try {
+    const scanned = scanWorkspace(canonRoot);
+    const planLimitBytes = 10 * 1024 * 1024;
+    const preflightWarnings = [];
+    const preflightNotices = [];
+    const syncedRuleFiles = ["AGENTS.md", "CLAUDE.md"].filter((f) => scanned.files.has(f));
+    if (syncedRuleFiles.length > 0) {
+      preflightNotices.push(
+        `Agent instruction file(s) (${syncedRuleFiles.join(", ")}) are included in cloud sync; add them to .nanovecignore if they contain private instructions.`
+      );
+    }
+    if (scanned.totalBytes > planLimitBytes) {
+      const mb = (scanned.totalBytes / (1024 * 1024)).toFixed(2);
+      preflightWarnings.push(
+        `Repository pure text (${mb} MB) exceeds the 10 MB Guest/Free plan limit. Add exclusions (e.g. tests/, **/fixtures/) to .nanovecignore or upgrade to Pro (50 MB) at https://nanovec.dev/#pricing.`
+      );
+    }
+    if (scanned.testFixtureRatio > 0.5 && scanned.files.size >= 20) {
+      preflightWarnings.push(
+        `High test/fixture ratio (${Math.round(scanned.testFixtureRatio * 100)}%, ${scanned.testFixtureCount}/${scanned.files.size} files). Consider adding 'tests/', '**/fixtures/', '**/__snapshots__/' to .nanovecignore to speed up sync and reduce search noise.`
+      );
+    }
+    if (scanned.blockedProductionFiles.length > 0) {
+      preflightWarnings.push(
+        `${scanned.blockedProductionFiles.length} non-test source file(s) were excluded by local secret scanning (run --dry-run to inspect).`
+      );
+    }
+    preflight = {
+      sync_file_count: scanned.files.size,
+      sync_total_bytes: scanned.totalBytes,
+      exceeds_free_limit: scanned.totalBytes > planLimitBytes,
+      test_fixture_ratio: Number(scanned.testFixtureRatio.toFixed(3)),
+      blocked_prod_secret_count: scanned.blockedProductionFiles.length,
+      notices: preflightNotices,
+      warnings: preflightWarnings,
+    };
+  } catch {
+    preflight = null;
+  }
 
   return {
     root: canonRoot,
     client: normClient,
+    targets: Array.from(seenTargets),
+    detected,
+    noClientDetected,
+    fallbackAll: false,
+    notices,
+    warnings,
     profile,
     packageSpec: buildPackageSpec(floating),
     mode,
@@ -255,5 +354,6 @@ export function runSetupWizard(
     credentials,
     configs: configChanges,
     rules: rulesRes.files,
+    preflight,
   };
 }

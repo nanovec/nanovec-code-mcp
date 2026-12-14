@@ -1,12 +1,13 @@
 {
   "name": "nanovec-mcp",
-  "version": "0.9.8",
-  "description": "Zero-dependency MCP client for NanoVec MCP — 13 programming languages & multilingual code search, call graphs, and 1-call edit-impact analysis (-82% net search tokens, 4-tool core, 100 free guest calls/mo)",
+  "mcpName": "io.github.warifudev/nanovec-mcp",
+  "version": "0.9.19",
+  "description": "Zero-dependency MCP client for NanoVec Code Cloud — 13 programming languages, multilingual code search, call graphs, and pre-edit impact analysis (4-tool core, 100 free guest calls/mo)",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/warifudev/nanovec-code-mcp.git"
+    "url": "git+https://github.com/warifudev/nanovec-code-mcp.git"
   },
   "homepage": "https://nanovec.dev",
   "bugs": {
@@ -16,7 +17,7 @@
     "node": ">=18.0.0"
   },
   "bin": {
-    "nanovec-mcp": "./bin/nanovec-mcp.mjs"
+    "nanovec-mcp": "bin/nanovec-mcp.mjs"
   },
   "files": [
     "bin/",

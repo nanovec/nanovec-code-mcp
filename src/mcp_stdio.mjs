@@ -1,10 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CloudClient } from "./cloud_client.mjs";
-import { localCodeCheck, localReadRange } from "./local_tools.mjs";
+import { localCodeCheck, localReadRange, LocalSessionDelta } from "./local_tools.mjs";
+import { formatMcpToolOutput } from "./mcp_formatter.mjs";
+import { MAX_AUTO_BOUND_ROOTS, validateAutoBindRoot } from "./scanner.mjs";
 
-export const CLIENT_VERSION = "0.9.7";
+const PKG_JSON = JSON.parse(
+  fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
+);
+export const CLIENT_VERSION = String(PKG_JSON.version || "0.9.10");
 const MCP_PROTOCOL_VERSION = "2024-11-05";
+export const SKILL_RESOURCE_URI = "skill://nanovec-code-navigator/SKILL.md";
+const SKILL_MD_URL = new URL("../skill/SKILL.md", import.meta.url);
 
 export const CORE_TOOL_NAMES = new Set([
   "code_impact",
@@ -19,7 +26,7 @@ export function normalizeProfile(profile) {
   return "core";
 }
 
-export function cloudToolDefinitions(profile = "core") {
+export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } = {}) {
   const all = [
     {
       name: "workspace_brief",
@@ -76,18 +83,36 @@ export function cloudToolDefinitions(profile = "core") {
     },
     {
       name: "code_search",
-      description: "Fast multilingual (EN/JA/ZH/KO & more) codebase search across 13 programming languages returning symbol locations and line ranges. Set include_text:true, top_k:4 for 1-call context.",
+      description: "Fast multilingual (EN/JA/ZH/KO & more) codebase search across 13 programming languages returning symbol locations, top-1 match snippet, and line ranges (default top_k: 3).",
       inputSchema: {
         type: "object",
         required: ["query"],
         properties: {
           query: { type: "string" },
-          top_k: { type: "integer", default: 8 },
+          top_k: {
+            type: "integer",
+            default: 3,
+            description: "Max hits to return (default 3; when include_text:true, weak tail hits may be trimmed unless adaptive_cutoff:false)",
+          },
           lang: { type: "string" },
           kind: { type: "string" },
           path_prefix: { type: "string" },
           dedupe_symbols: { type: "boolean", default: true },
           include_text: { type: "boolean", default: false },
+          adaptive_cutoff: {
+            type: "boolean",
+            description: "When include_text:true (default true), prunes low-relevance tail hits so returned may be < top_k (cutoff_applied:true, dropped_hits); set false to keep up to top_k hits",
+          },
+          include_generated: { type: "boolean", default: false },
+          max_response_tokens: {
+            type: "integer",
+            description: "Optional token budget for high-density result packing",
+          },
+          force_full: {
+            type: "boolean",
+            default: false,
+            description: "Return full text instead of a compact session pointer/diff",
+          },
           root: { type: "string" },
         },
       },
@@ -120,6 +145,11 @@ export function cloudToolDefinitions(profile = "core") {
           lang: { type: "string" },
           include_body: { type: "boolean", default: true },
           verbose: { type: "boolean", default: false },
+          force_full: {
+            type: "boolean",
+            default: false,
+            description: "Return full text instead of a compact session pointer/diff",
+          },
           root: { type: "string" },
         },
       },
@@ -141,28 +171,34 @@ export function cloudToolDefinitions(profile = "core") {
     },
     {
       name: "call_graph",
-      description: "Builds intra-workspace callers/callees graph up to depth 3.",
+      description: "Builds bounded intra-workspace callers/callees graph (depth 1..3; supports Type.Method).",
       inputSchema: {
         type: "object",
         required: ["symbol"],
         properties: {
           symbol: { type: "string" },
           direction: { type: "string", default: "both" },
-          depth: { type: "integer", default: 2 },
+          depth: { type: "integer", default: 1 },
           lang: { type: "string" },
+          path: { type: "string" },
+          max_results: { type: "integer", default: 50 },
+          max_chars: { type: "integer", default: 16000 },
           root: { type: "string" },
         },
       },
     },
     {
       name: "code_impact",
-      description: "Analyzes change impact for a file path or symbol (importers, callers, affected tests).",
+      description: "Static change impact for a file or symbol (callers, affected tests; verbose expands samples).",
       inputSchema: {
         type: "object",
         required: ["target"],
         properties: {
           target: { type: "string" },
           verbose: { type: "boolean", default: false },
+          path: { type: "string" },
+          receiver: { type: "string" },
+          max_hops: { type: "integer", default: 3 },
           root: { type: "string" },
         },
       },
@@ -177,6 +213,11 @@ export function cloudToolDefinitions(profile = "core") {
           path: { type: "string" },
           start_line: { type: "integer", default: 1 },
           end_line: { type: "integer" },
+          force_full: {
+            type: "boolean",
+            default: false,
+            description: "Return full text instead of a compact session pointer/diff",
+          },
           root: { type: "string" },
         },
       },
@@ -254,21 +295,175 @@ export function cloudToolDefinitions(profile = "core") {
       },
     },
   ];
-  return normalizeProfile(profile) === "full" ? all : all.filter((t) => CORE_TOOL_NAMES.has(t.name));
+  const isFull = normalizeProfile(profile) === "full";
+  const list = isFull ? all : all.filter((t) => CORE_TOOL_NAMES.has(t.name));
+  if (isFull) {
+    return list;
+  }
+  return list.map((t) => {
+    if (t.name !== "code_search") return t;
+    const props = {
+      query: { type: "string" },
+      top_k: { type: "integer", default: 3 },
+      path_prefix: { type: "string" },
+      lang: { type: "string" },
+      kind: { type: "string" },
+    };
+    if (autoBindRoot) {
+      props.root = { type: "string", description: "Workspace absolute path" };
+    }
+    return {
+      name: "code_search",
+      description: "Multilingual codebase search across 13 languages returning symbol locations and top-1 snippet (default top_k: 3).",
+      inputSchema: {
+        type: "object",
+        required: ["query"],
+        properties: props,
+      },
+    };
+  });
+}
+
+function isWithinDirectory(baseDir, targetDir) {
+  const normBase = process.platform === "win32" ? baseDir.toLowerCase() : baseDir;
+  const normTarget = process.platform === "win32" ? targetDir.toLowerCase() : targetDir;
+  const rel = path.relative(normBase, normTarget);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function isStrictParentOf(candidateParent, existingChild) {
+  const normParent = process.platform === "win32" ? candidateParent.toLowerCase() : candidateParent;
+  const normChild = process.platform === "win32" ? existingChild.toLowerCase() : existingChild;
+  const rel = path.relative(normParent, normChild);
+  return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
 export class McpSession {
-  constructor({ defaultRoot, apiUrl, apiKey, profile = "core", allowExternalRoots = false }) {
-    this.baseRoot = fs.realpathSync(defaultRoot || process.cwd());
-    this.activeRoot = this.baseRoot;
-    this.allowExternalRoots = Boolean(
-      allowExternalRoots || process.env.NANOVEC_ALLOW_EXTERNAL_ROOTS === "1"
-    );
+  constructor({
+    defaultRoot,
+    apiUrl,
+    apiKey,
+    profile = "core",
+    allowExternalRoots = false,
+    autoBindRoot = false,
+    autoBindOptions = {},
+  }) {
+    this.autoBindRoot = Boolean(autoBindRoot);
+    this.autoBindOptions = autoBindOptions && typeof autoBindOptions === "object" ? autoBindOptions : {};
+    this.pinnedRoots = [];
+    this.localDeltasByRoot = new Map();
     this.profile = normalizeProfile(profile);
     this.cloud = new CloudClient({ apiUrl, apiKey });
+    this.localDelta = new LocalSessionDelta();
+
+    if (this.autoBindRoot) {
+      this.allowExternalRoots = false;
+      this.baseRoot = null;
+      this.activeRoot = null;
+      const envInitial = typeof defaultRoot === "string" ? defaultRoot.trim() : "";
+      if (envInitial) {
+        const canonEnv = validateAutoBindRoot(envInitial, this.autoBindOptions);
+        this.pinnedRoots.push(canonEnv);
+        this.localDeltasByRoot.set(canonEnv, new LocalSessionDelta());
+        this.baseRoot = canonEnv;
+        this.activeRoot = canonEnv;
+      }
+    } else {
+      this.baseRoot = fs.realpathSync(defaultRoot || process.cwd());
+      this.activeRoot = this.baseRoot;
+      this.allowExternalRoots = Boolean(
+        allowExternalRoots || process.env.NANOVEC_ALLOW_EXTERNAL_ROOTS === "1"
+      );
+    }
+  }
+
+  _resolveAutoBindRoot(args) {
+    const rawRoot = typeof args?.root === "string" ? args.root : "";
+    const reqRoot = rawRoot.trim();
+    if (!reqRoot) {
+      if (this.pinnedRoots.length === 0) {
+        throw new Error(
+          "Workspace root is not bound yet. Pass the active workspace absolute path in the 'root' argument (or set NANOVEC_ROOT). Do not retry without a valid workspace path."
+        );
+      }
+      if (this.pinnedRoots.length === 1) {
+        const p = this.pinnedRoots[0];
+        return { pinnedRoot: p, targetRoot: p, newlyBound: false };
+      }
+      const names = this.pinnedRoots.map((p) => path.basename(p)).join(", ");
+      throw new Error(
+        `Multiple workspaces are bound (${names}). Pass the target workspace absolute path in 'root' so workspaces are never mixed.`
+      );
+    }
+
+    const retryHint =
+      "If this was the wrong path, retry once with the active repository's absolute path; otherwise stop and ask the user rather than retrying repeatedly.";
+    if (/[\x00-\x1f\x7f]/.test(rawRoot)) {
+      throw new Error(`Invalid workspace root: contains NUL or control characters. ${retryHint}`);
+    }
+    if (/^(?:\\\\|\/\/)[^/\\]/.test(reqRoot)) {
+      throw new Error(`Refusing UNC or network share workspace root. ${retryHint}`);
+    }
+    if (!path.isAbsolute(reqRoot)) {
+      throw new Error(
+        `Relative workspace root '${reqRoot}' is not allowed in auto-bind mode; pass an absolute path. ${retryHint}`
+      );
+    }
+
+    let canonCandidate;
+    try {
+      canonCandidate = fs.realpathSync(reqRoot);
+    } catch {
+      throw new Error(`Workspace root does not exist: '${reqRoot}'. ${retryHint}`);
+    }
+    let st;
+    try {
+      st = fs.statSync(canonCandidate);
+    } catch {
+      throw new Error(`Workspace root is not accessible: '${canonCandidate}'. ${retryHint}`);
+    }
+    if (!st.isDirectory()) {
+      throw new Error(`Workspace root must be a directory: '${canonCandidate}'. ${retryHint}`);
+    }
+
+    // 1. Check if candidate is identical to or inside an already pinned root
+    for (const pinned of this.pinnedRoots) {
+      if (isWithinDirectory(pinned, canonCandidate)) {
+        return { pinnedRoot: pinned, targetRoot: canonCandidate, newlyBound: false };
+      }
+    }
+
+    // 2. Reject widening boundary upward to any parent of an already pinned root
+    for (const pinned of this.pinnedRoots) {
+      if (isStrictParentOf(canonCandidate, pinned)) {
+        throw new Error(
+          `Cannot widen boundary to parent directory of already bound workspace '${path.basename(pinned)}'. Stay within the bound workspace or reload the MCP server; do not retry.`
+        );
+      }
+    }
+
+    // 3. Enforce max bound workspaces per process
+    if (this.pinnedRoots.length >= MAX_AUTO_BOUND_ROOTS) {
+      throw new Error(
+        `Workspace limit reached (max ${MAX_AUTO_BOUND_ROOTS} bound workspaces per process). Do not retry; ask the user to reload the MCP server to bind a new workspace.`
+      );
+    }
+
+    // 4. Full strict validation (denylist, markers, plugin-self rejection, canonicalization)
+    const validated = validateAutoBindRoot(rawRoot, this.autoBindOptions);
+    this.pinnedRoots.push(validated);
+    this.localDeltasByRoot.set(validated, new LocalSessionDelta());
+    if (!this.baseRoot) {
+      this.baseRoot = validated;
+    }
+    this.activeRoot = validated;
+    return { pinnedRoot: validated, targetRoot: validated, newlyBound: true };
   }
 
   _resolveTargetRoot(args) {
+    if (this.autoBindRoot) {
+      return this._resolveAutoBindRoot(args).targetRoot;
+    }
     const reqRoot = typeof args?.root === "string" ? args.root.trim() : "";
     if (!reqRoot) {
       return this.activeRoot;
@@ -325,7 +520,7 @@ export class McpSession {
     }
 
     if (method === "tools/list") {
-      return { jsonrpc: "2.0", id, result: { tools: cloudToolDefinitions(this.profile) } };
+      return { jsonrpc: "2.0", id, result: { tools: cloudToolDefinitions(this.profile, { autoBindRoot: this.autoBindRoot }) } };
     }
 
     if (method === "resources/list") {
@@ -344,6 +539,12 @@ export class McpSession {
               name: "Cloud Account Usage & Saved Tokens",
               mimeType: "application/json",
             },
+            {
+              uri: SKILL_RESOURCE_URI,
+              name: "NanoVec Code Navigator Skill Guide",
+              description: "Recommended AI coding workflow for NanoVec MCP (local read, zero cloud calls)",
+              mimeType: "text/markdown",
+            },
           ],
         },
       };
@@ -353,12 +554,19 @@ export class McpSession {
       const uri = String(params.uri || "");
       try {
         let text;
+        let mimeType = "application/json";
         if (uri === "nanovec://overview") {
+          if (!this.activeRoot) {
+            throw new Error("Workspace root is not bound yet. Call a NanoVec tool with your workspace absolute path in 'root' first.");
+          }
           const r = await this.cloud.callTool(this.activeRoot, "workspace_overview", {});
           text = JSON.stringify(r.result, null, 2);
         } else if (uri === "nanovec://usage") {
           const u = await this.cloud.getUsage();
           text = JSON.stringify(u, null, 2);
+        } else if (uri === SKILL_RESOURCE_URI) {
+          text = fs.readFileSync(SKILL_MD_URL, "utf8");
+          mimeType = "text/markdown";
         } else {
           return {
             jsonrpc: "2.0",
@@ -369,7 +577,7 @@ export class McpSession {
         return {
           jsonrpc: "2.0",
           id,
-          result: { contents: [{ uri, mimeType: "application/json", text }] },
+          result: { contents: [{ uri, mimeType, text }] },
         };
       } catch (err) {
         return {
@@ -389,10 +597,17 @@ export class McpSession {
             `Tool '${toolName}' is not enabled in '${this.profile}' profile (restart with --profile full to enable).`
           );
         }
-        const targetRoot = this._resolveTargetRoot(args);
+        const resolved = this.autoBindRoot
+          ? this._resolveAutoBindRoot(args)
+          : { pinnedRoot: this.baseRoot, targetRoot: this._resolveTargetRoot(args), newlyBound: false };
+        const targetRoot = resolved.targetRoot;
+        const deltaStore = this.autoBindRoot
+          ? this.localDeltasByRoot.get(resolved.pinnedRoot) || this.localDelta
+          : this.localDelta;
         let resultVal;
         if (toolName === "code_read_range") {
-          resultVal = localReadRange(targetRoot, args);
+          const rawRead = localReadRange(targetRoot, args);
+          resultVal = deltaStore.applyReadRange(targetRoot, rawRead, args);
         } else if (toolName === "code_check") {
           resultVal = localCodeCheck(targetRoot, args);
         } else if (toolName === "workspace_sync") {
@@ -401,8 +616,19 @@ export class McpSession {
         } else {
           const cleanArgs = { ...args };
           delete cleanArgs.root;
+          if (toolName === "code_search" && cleanArgs.top_k === undefined) {
+            cleanArgs.top_k = 3;
+          }
           const cloudRes = await this.cloud.callTool(targetRoot, toolName, cleanArgs);
-          resultVal = cloudRes?.result;
+          resultVal = formatMcpToolOutput({
+            toolName,
+            args: cleanArgs,
+            cloudRes,
+            targetRoot,
+          });
+        }
+        if (resolved.newlyBound && resultVal && typeof resultVal === "object" && !Array.isArray(resultVal)) {
+          resultVal = { bound_workspace: path.basename(resolved.pinnedRoot), ...resultVal };
         }
         const textOut = JSON.stringify(resultVal === undefined ? null : resultVal);
         return {

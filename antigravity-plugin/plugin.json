@@ -1,0 +1,18 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "nanovec",
+  "displayName": "NanoVec",
+  "description": "Concept code search and pre-edit impact analysis that makes your AI coding limits last longer. 100 free calls/month, no signup.",
+  "version": "0.9.19",
+  "logo": "assets/logo.png",
+  "homepage": "https://nanovec.dev",
+  "repository": "https://github.com/warifudev/nanovec-code-mcp",
+  "license": "MIT",
+  "keywords": ["code-search", "impact-analysis", "call-graph", "token-saving", "multilingual", "mcp"],
+  "author": { "name": "Warifu Dev", "url": "https://nanovec.dev" },
+  "suggestedPrompts": [
+    "Find where authentication tokens are verified in this codebase",
+    "Before editing this function, show its callers and affected tests",
+    "Check whether this feature already exists in the repo before implementing it"
+  ]
+}

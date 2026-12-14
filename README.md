@@ -10,7 +10,7 @@ NanoVec breaks that cycle. It finds the right code in one call for Claude Code, 
 
 ## Why NanoVec
 
-1. **Your limits last longer** — In a benchmark on unseen public OSS (`gin`, `reqwest`, `hono`), NanoVec cut net exploration tokens by **82.0%** versus `git grep` plus ±20-line reads, including tool-schema overhead ([full benchmark](./docs/PUBLIC_OSS_BENCHMARK.md)).
+1. **Your limits last longer** — In a benchmark on unseen public OSS (`gin`, `reqwest`, `hono`), NanoVec cut single-call search payload tokens by **up to 82.0%** versus `git grep` plus ±20-line reads, with a lean 4-tool default profile (`~419 tok` schema; [full benchmark](./docs/PUBLIC_OSS_BENCHMARK.md); actual savings vary by repo and query).
 2. **Find the right code in 1 call** — Search English codebases in **English, Japanese, Chinese, Korean, Spanish, French, German, and more**, and jump straight to the matching functions.
 3. **See edit impact before you change code** — One call lists callers, references, and affected test files across **13 programming languages**: `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, `Swift`.
 
@@ -24,7 +24,7 @@ Run inside your repository:
 npx -y nanovec-mcp@latest setup
 ```
 
-For Antigravity:
+For Antigravity (or install via the bundled [Antigravity Plugin](./antigravity-plugin/README.md)):
 
 ```bash
 npx -y nanovec-mcp@latest setup --client antigravity
@@ -46,11 +46,11 @@ npx -y nanovec-mcp@latest stats
 
 ## Pricing
 
-| Plan | Calls / month | Price |
-| --- | ---: | --- |
-| Guest (no signup) | 100 | Free |
-| Free (GitHub/Google sign-in, no card) | 1,000 | Free |
-| Pro | 10,000 | $9/month |
+| Plan | Calls / month | Max Repo Size | Price |
+| --- | ---: | ---: | --- |
+| Guest (no signup) | 100 | 10 MB | Free |
+| Free (GitHub/Google sign-in, no card) | 1,000 | 10 MB | Free |
+| Pro | 10,000 | 50 MB | $9/month |
 
 Get a free key at https://nanovec.dev/#pricing and save it outside git, without leaving it in your shell history:
 
@@ -66,11 +66,11 @@ printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@latest setup --key-std
 
 ## Security & Privacy
 
-- **Secrets are blocked locally, before upload.** The client scans file paths and contents for credentials (`.env` files, private keys, cloud/API tokens, database URLs, network-device CLI passwords, and more) and excludes matches from sync. Run `--dry-run` to verify exactly what would be sent.
-- **Your source is not stored on server disk.** Indexes live in server memory only and are wiped after 60 minutes of inactivity.
-- **Workspace boundaries are enforced.** The client refuses to scan the filesystem root or your home directory by default, rejects paths that escape the configured `--root`, and requires HTTPS for non-loopback endpoints.
+- **Secrets are blocked locally, before upload.** The client respects `.gitignore` / `.nanovecignore`, scans file paths and contents for credentials (`.env` files, private keys, cloud/API tokens, database URLs, network-device CLI passwords, and more), and excludes files containing detected literal secrets **in full** from upload, search, and local `code_read_range`. Run `--dry-run` to verify exactly what would be sent.
+- **Your source is not stored on server disk.** Indexes live in server memory only (`0 B` stored on server disk) and are wiped after 60 minutes of inactivity or immediately via `nanovec-mcp purge`.
+- **Workspace boundaries are enforced.** The client refuses to scan the filesystem root or your home directory by default, rejects paths that escape the configured `--root`, requires HTTPS (`redirect: "error"`) for non-loopback endpoints, and quarantines suspicious instruction lines in returned code snippets.
 - **Zero external npm dependencies.** The client is built only on Node.js built-ins, so you can audit it in minutes.
-- **Guest isolation.** Each guest client is isolated from other guests, including behind shared corporate NAT.
+- **Guest isolation.** Each guest client is isolated from other guests, including behind shared corporate NAT. See [Privacy Policy](https://nanovec.dev/privacy).
 
 ## Manual Configuration
 
@@ -134,8 +134,8 @@ Visit the [NanoVec MCP listing on Glama](https://glama.ai/mcp/servers/warifudev/
 
 ## 日本語サマリー
 
-- **特長**: Antigravity / Claude Code の上限が長持ちします。あなたは1文しか打っていないのに、エージェントは大量のファイルを読み、その荷物を以後の毎ターン運び続けます。NanoVecはその探索を1回の検索に置き換え、荷物が積み上がるのを止めます。コード探索で消費されるトークンを、公開OSSベンチマークで最大82%削減しました。Docker / GPU / 重量モデルは不要で、13言語に対応し、多言語クエリからのコード検索と、修正前の影響調査を1コマンドで追加できます。
-- **登録不要・1コマンドで月100回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を実行するだけで、MCP設定とAI向けルール追記が完了します（Antigravityは `--client antigravity` 対応）。
-- **料金**: Guest 100回/月（登録不要）/ Free 1,000回/月（GitHub・Google認証、クレカ不要）/ Pro 10,000回/月 $9/月。
-- **安心のローカル防御**: `.env` や秘密鍵、トークン類は送信前にローカルで遮断され、`--dry-run` で送信対象を事前確認できます。ソースはサーバーのディスクに保存されず、メモリ上の索引は60分の無操作で消去されます。
+- **特長**: Antigravity / Claude Code の上限が長持ちします。あなたは1文しか打っていないのに、エージェントは大量のファイルを読み、その荷物を以後の毎ターン運び続けます。NanoVecはその探索を1回の検索に置き換え、荷物が積み上がるのを止めます。コード探索で消費される単発検索ペイロードを、公開OSSベンチマークで最大82%削減しました。Docker / GPU / 重量モデルは不要で、13言語に対応し、多言語クエリからのコード検索と、修正前の影響調査を1コマンドで追加できます。
+- **登録不要・1コマンドで月100回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を実行するだけで、MCP設定とAI向けルール追記が完了します（Antigravityは `--client antigravity` または同梱の [Antigravity Plugin](./antigravity-plugin/README.md) に対応）。
+- **料金**: Guest 100回/月（登録不要・10 MB）/ Free 1,000回/月（GitHub・Google認証、クレカ不要・10 MB）/ Pro 10,000回/月 $9/月（50 MB）。
+- **安心のローカル防御**: `.env` や秘密鍵、トークン類は送信前にローカルでファイル単位で遮断され、`--dry-run` で送信対象を事前確認できます。ソースはサーバーのディスクに保存されず、メモリ上の索引は60分の無操作または `nanovec-mcp purge` で即時消去されます。
 - **ライセンス**: MIT License ([LICENSE](./LICENSE))

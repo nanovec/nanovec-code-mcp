@@ -3,12 +3,38 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+export const DEFAULT_API_URL = "https://nanovec.dev";
+
+export function isDefaultApiUrl(rawUrl) {
+  const clean = String(rawUrl || DEFAULT_API_URL).trim();
+  if (!clean) return true;
+  try {
+    return new URL(clean).origin.toLowerCase() === DEFAULT_API_URL;
+  } catch {
+    return false;
+  }
+}
+
 export function isSymlinkPath(targetPath) {
   try {
     return fs.lstatSync(targetPath).isSymbolicLink();
   } catch {
     return false;
   }
+}
+
+export function hasSymlinkInWriteTarget(absPath, stopDir = "") {
+  if (isSymlinkPath(absPath)) return true;
+  let cur = path.dirname(absPath);
+  const stop = stopDir ? path.resolve(stopDir) : "";
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (isSymlinkPath(cur)) return true;
+    if (stop && path.resolve(cur) === stop) break;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return false;
 }
 
 export function getConfigDir(configDir = "") {
@@ -25,7 +51,7 @@ export function getOrCreateGuestId({ configDir = "" } = {}) {
   try {
     if (fs.existsSync(idPath)) {
       const existing = fs.readFileSync(idPath, "utf8").trim();
-      if (/^[A-Za-z0-9_-]{16,128}$/.test(existing)) {
+      if (/^[A-Za-z0-9_-]{32,128}$/.test(existing)) {
         return existing;
       }
     }
@@ -66,7 +92,7 @@ export function saveApiKey(apiKey, { configDir = "", dryRun = false } = {}) {
     return { path: credPath, status: "skipped_empty" };
   }
   const dir = path.dirname(credPath);
-  if (isSymlinkPath(dir) || isSymlinkPath(credPath)) {
+  if (hasSymlinkInWriteTarget(credPath)) {
     return { path: credPath, status: "skipped_symlink", error: "refusing to write credentials through symlink" };
   }
   const existed = fs.existsSync(credPath);
@@ -76,17 +102,19 @@ export function saveApiKey(apiKey, { configDir = "", dryRun = false } = {}) {
   }
   if (!dryRun) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmpPath = `${credPath}.${process.pid}.${Date.now()}.tmp`;
     fs.writeFileSync(
-      credPath,
+      tmpPath,
       JSON.stringify({ apiKey: clean, updatedAt: new Date().toISOString() }, null, 2) + "\n",
       { encoding: "utf8", mode: 0o600 }
     );
     try {
       fs.chmodSync(dir, 0o700);
-      fs.chmodSync(credPath, 0o600);
+      fs.chmodSync(tmpPath, 0o600);
     } catch {
       // Windows NTFS ACLs ignore POSIX chmod; safe to continue
     }
+    fs.renameSync(tmpPath, credPath);
   }
   return {
     path: credPath,
@@ -94,10 +122,18 @@ export function saveApiKey(apiKey, { configDir = "", dryRun = false } = {}) {
   };
 }
 
-export function resolveApiKey({ explicitKey = "", envKey = process.env.NANOVEC_API_KEY || "", configDir = "" } = {}) {
+export function resolveApiKey({
+  explicitKey = "",
+  envKey = process.env.NANOVEC_API_KEY || "",
+  configDir = "",
+  apiUrl = DEFAULT_API_URL,
+} = {}) {
   const e1 = String(explicitKey || "").trim();
   if (e1) return e1;
   const e2 = String(envKey || "").trim();
   if (e2) return e2;
+  if (!isDefaultApiUrl(apiUrl)) {
+    return "";
+  }
   return loadSavedApiKey({ configDir });
 }

@@ -1,12 +1,14 @@
-# Public OSS Fair Benchmark Report — NanoVec MCP (`v0.9.1`)
+# Public OSS Fair Benchmark Report — NanoVec Cloud (`v0.9.1`)
 
-> Measured on **2026-12-02T13:48:19.713Z** across **3 unseen public OSS repositories** (781 scanned text files total) comparing a realistic baseline (**`git grep` + bounded ±20-line range reads**, *not* full-file dumps) against **NanoVec MCP (`--profile core`, 4 tools)**.
-> Note: While this reproducible benchmark focuses on Go, Rust, and TypeScript, NanoVec MCP supports **13 programming languages** (`Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, `Swift`) and **multilingual natural-language queries** (`EN`, `JA`, `ZH`, `KO`, and European languages).
+> Measured on **2026-12-02T13:48:19.713Z** across **3 unseen public OSS repositories** (781 scanned text files total) comparing a realistic baseline (**`git grep` + bounded ±20-line range reads**, *not* full-file dumps) against **NanoVec Cloud (`--profile core`, 4 tools)**.
+> Note: While this reproducible benchmark focuses on Go, Rust, and TypeScript, NanoVec Cloud supports **13 programming languages** (`Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, `Swift`) and **multilingual natural-language queries** (`EN`, `JA`, `ZH`, `KO`, and European languages).
 
 ## 1. Methodology & Honesty Rules
 
 - **No full-file strawman**: Baseline uses native `git grep -n` plus bounded `±20` line snippets (max 41 lines/file) — similar to how a disciplined AI coding agent explores code.
-- **MCP tool schema overhead disclosed**: `--profile core` (4 tools: `code_impact`, `call_graph`, `code_search`, `code_read_range`) adds only **359 tokens** (1435 B) — **75% smaller** than `--profile full` (16 tools, **1421 tokens**, 5684 B).
+- **MCP tool schema overhead disclosed** (`ceil(chars/4)`):
+  - **Current (`v0.9.16+` after Batch 2 slimming)**: `--profile core` (4 tools: `code_impact`, `call_graph`, `code_search`, `code_read_range`) is **419 tokens** (`1,674 B` `tools` array; **430 tokens** / `1,718 B` full JSON-RPC `tools/list` response) — **~76% smaller** than `--profile full` (16 tools, **1,722 tokens** / `6,887 B` `tools` array; **1,733 tokens** / `6,931 B` full JSON-RPC).
+  - **Historical `v0.9.1` table note**: Sections 3–4 below preserve the original `2026-12-02` `v0.9.1` run where `--profile core` measured `359 tok` (`1,435 B`) vs `--profile full` `1,421 tok` (`5,684 B`).
 - **Ablation transparency**: Exact 1-word symbol lookups (`code_symbol` / `code_grep`) were intentionally removed from `--profile core` in `v0.9.1` because native `grep` is already optimal there. Their raw measurements are published unmodified in Section 5.
 
 ## 2. Target Repositories (Unseen Public OSS)
@@ -78,4 +80,18 @@ printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"code_imp
   | npx -y nanovec-mcp@latest --root ./oss-repos/gin
 ```
 
-> Transparency note: The commands above verify schema overhead, local scanning, and live NanoVec MCP responses directly. The comparative `git grep` + ±20-line baseline measurements in Sections 3–5 were produced by an internal evaluation harness not bundled in the npm package, and server-side guarantees (zero-disk RAM storage, 60-minute TTL, guest tenant isolation) run on the hosted backend (`https://nanovec.dev`).
+> Transparency note: The commands above verify schema overhead, local scanning, and live NanoVec Cloud responses directly. The comparative `git grep` + ±20-line baseline measurements in Sections 3–5 were produced by an internal evaluation harness not bundled in the npm package, and server-side guarantees (zero-disk RAM storage, 60-minute TTL, guest tenant isolation) run on the hosted backend (`https://nanovec.dev`).
+
+## 8. Additional Evaluation Protocols Referenced on `nanovec.dev`
+
+For clarity on the summary metrics displayed on `https://nanovec.dev`:
+
+1. **Real-Agent E2E A/B Suite (8 tasks, 16 fresh runs)**:
+   - Compares an AI coding agent with native search/grep only vs. the same agent with `nanovec-mcp` (`--profile core`) across 8 tasks spanning public OSS and unseen private repositories, using KV-cache pricing (95% cached input rate) and full 4-tool schema overhead per turn.
+   - Across all 8 tasks (8/8 passing), net cost changed by **-17.0%** overall and **-30.8%** on unseen private code (`-37.2%` turns, `-53.6%` payload); the largest single-task impact-check gain was `16 turns (70s) → 4 turns (21s)` (`-70.8%` cost), while simple known-file edits remained near native `grep`.
+2. **Static Edit-Impact Mutation Check (10 OSS symbols, 46 injected failing test files)**:
+   - Measures whether `code_impact` surfaces test files that actually fail when a target symbol's behavior is mutated across 10 public OSS symbols (`Micro F1 = 0.805`, `31/46` recall, `100%` precision / `0%` false positives, `20/20` reference recall).
+   - Scope limit: static edit-impact guidance assists pre-edit review and is **not** a guaranteed complete impact set or replacement for running CI test suites.
+3. **Multi-Repo Holdout Search Accuracy (54 queries, 3 public OSS repos)**:
+   - Re-verified on `v0.9.16` (`2026-12-13`, `ablation_eval`) across `gin`, `reqwest`, and `hono` (`18` EN identifier, `18` EN conceptual, `18` JA conceptual; top-1 match against `1–3` curated target files per query): **85.2% Hit@1 (`46/54`, rounded `85%`) / 92.6% Hit@3 (`50/54`) / 94.4% Hit@5 (`51/54`, rounded `94%`), MRR@5 `0.886`** vs. **52% (`28/54`) lexical baseline** (`vsBM25 Top-1 20W/2L, p = 0.0001`; `Top-3 19W/0L, p < 0.0001`).
+   - Category breakdown (`6_full_ppr`): `en_ident` **18/18 (100%)**, `en_concept` **14/18 (77.8%)**, `ja_concept` **14/18 (77.8%)**; per-repo: `gin` **16/18 (88.9%)**, `reqwest` **15/18 (83.3%)**, `hono` **15/18 (83.3%)**. *(Earlier `v0.9.1` / `2026-12-03` measurements on the same 54-query suite were `40/54 = 74% Hit@1`, `50/54 = 93% Hit@5`, `MRR@5 0.806` prior to ranking improvements.)* Single-file pure-conceptual Hit@1 varies with repository layout, symbol naming, and query phrasing.
