@@ -1,7 +1,14 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { DEFAULT_API_URL, getOrCreateGuestId, isDefaultApiUrl } from "./credentials.mjs";
-import { assertSafeWorkspaceRoot, clearDiskScanCache, computeWorkspaceId, readUploadFileContent, scanWorkspace } from "./scanner.mjs";
+import {
+  SCANNER_VERSION,
+  assertSafeWorkspaceRoot,
+  clearDiskScanCache,
+  computeWorkspaceId,
+  readUploadFileContent,
+  scanWorkspace,
+} from "./scanner.mjs";
 
 const SYNC_DEBOUNCE_MS = 2000;
 const MAX_BATCH_BYTES = 6 * 1024 * 1024;
@@ -315,6 +322,7 @@ export class CloudClient {
 
     const manResp = await this._jsonFetch("/v1/sync/manifest", "POST", {
       workspace_id: scanned.workspaceId,
+      scanner_version: SCANNER_VERSION,
       files: scanned.manifest,
       total_bytes: scanned.totalBytes,
     });
@@ -373,6 +381,7 @@ export class CloudClient {
       const isLast = i === batches.length - 1;
       const payload = {
         workspace_id: scanned.workspaceId,
+        scanner_version: SCANNER_VERSION,
         files: batches[i],
         deletions: isLast ? toDelete : [],
       };

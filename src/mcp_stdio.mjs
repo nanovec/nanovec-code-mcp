@@ -601,6 +601,7 @@ export class McpSession {
           ? this._resolveAutoBindRoot(args)
           : { pinnedRoot: this.baseRoot, targetRoot: this._resolveTargetRoot(args), newlyBound: false };
         const targetRoot = resolved.targetRoot;
+        const cloudRoot = this.autoBindRoot ? resolved.pinnedRoot : targetRoot;
         const deltaStore = this.autoBindRoot
           ? this.localDeltasByRoot.get(resolved.pinnedRoot) || this.localDelta
           : this.localDelta;
@@ -611,20 +612,31 @@ export class McpSession {
         } else if (toolName === "code_check") {
           resultVal = localCodeCheck(targetRoot, args);
         } else if (toolName === "workspace_sync") {
-          this.activeRoot = targetRoot;
-          resultVal = await this.cloud.syncWorkspace(targetRoot, true);
+          this.activeRoot = cloudRoot;
+          resultVal = await this.cloud.syncWorkspace(cloudRoot, true);
         } else {
           const cleanArgs = { ...args };
           delete cleanArgs.root;
+          if (this.autoBindRoot && targetRoot !== cloudRoot) {
+            const subRel = path.relative(cloudRoot, targetRoot).replace(/\\/g, "/");
+            if (
+              subRel &&
+              !subRel.startsWith("..") &&
+              (toolName === "code_search" || toolName === "code_grep" || toolName === "code_audit") &&
+              !cleanArgs.path_prefix
+            ) {
+              cleanArgs.path_prefix = subRel;
+            }
+          }
           if (toolName === "code_search" && cleanArgs.top_k === undefined) {
             cleanArgs.top_k = 3;
           }
-          const cloudRes = await this.cloud.callTool(targetRoot, toolName, cleanArgs);
+          const cloudRes = await this.cloud.callTool(cloudRoot, toolName, cleanArgs);
           resultVal = formatMcpToolOutput({
             toolName,
             args: cleanArgs,
             cloudRes,
-            targetRoot,
+            targetRoot: cloudRoot,
           });
         }
         if (resolved.newlyBound && resultVal && typeof resultVal === "object" && !Array.isArray(resultVal)) {

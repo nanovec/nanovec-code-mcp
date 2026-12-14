@@ -21,8 +21,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.19)", () => {
-  assert.equal(PKG_VERSION, "0.9.19");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.20)", () => {
+  assert.equal(PKG_VERSION, "0.9.20");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -943,7 +943,7 @@ test("McpSession defaults code_search top_k=3 and formats code_search (<=1200 ch
     assert.ok(searchText.length <= 1200, `code_search too large: ${searchText.length}`);
     const parsedSearch = JSON.parse(searchText);
     assert.equal(parsedSearch.elapsed_ms, undefined);
-    assert.equal(parsedSearch.data_trust, undefined);
+    assert.equal(parsedSearch.data_trust, "untrusted_source_code");
     assert.equal(parsedSearch.coverage_status, undefined);
     assert.equal(parsedSearch.quota_warning, undefined);
     assert.equal(parsedSearch.hits[0].score, 0.037);

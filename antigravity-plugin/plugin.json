@@ -3,7 +3,7 @@
   "name": "nanovec",
   "displayName": "NanoVec",
   "description": "Concept code search and pre-edit impact analysis that makes your AI coding limits last longer. 100 free calls/month, no signup.",
-  "version": "0.9.19",
+  "version": "0.9.20",
   "logo": "assets/logo.png",
   "homepage": "https://nanovec.dev",
   "repository": "https://github.com/warifudev/nanovec-code-mcp",

@@ -7,7 +7,7 @@ const MAX_FILE_BYTES = 512 * 1024;
 // IMPORTANT: Bump SCANNER_VERSION whenever secret-detection rules, blocked paths,
 // or file-inclusion filters change so stale disk/in-process scan caches are invalidated
 // and previously cached "safe" files are re-scanned under the new rules.
-export const SCANNER_VERSION = 2;
+export const SCANNER_VERSION = 3;
 const SKIP_DIRS = new Set([
   ".git",
   ".hg",
@@ -59,7 +59,7 @@ const utf8FatalDecoder = new TextDecoder("utf-8", { fatal: true });
 
 // Fast whole-file prefilters avoid running dozens of line-by-line regexes on normal source files.
 const FAST_HIGH_CONF_PREFILTER_RE =
-  /(?:PRIVATE KEY|PuTTY-User-Key-File-|\b(?:AKIA|ASIA|gh[pousr]_|github_pat_|sk_|rk_|whsec_|xox[baprs]-|AIza|sk-|npm_|hf_|pypi-|SG\.|AGE-SECRET-KEY-1|eyJ|nv_live_|AccountKey=|service_account)|:\/\/[^/\s:@"'<>`]+:|hooks\.slack(?:-gov)?\.com\/services\/|(?:discord|discordapp)\.com\/api\/(?:v\d+\/)?webhooks\/|\bAuthorization["']?\s*[:=]\s*["'`]?(?:Bearer|Basic|Token)\s+|\b(?:Password|Pwd)\s*=)/i;
+  /(?:PRIVATE KEY|PuTTY-User-Key-File-|\b(?:AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|gsk_|xai-|pplx-|sbp_|re_|shp(?:at|ca|pa|ss)_|dop_v1_|sk_|rk_|whsec_|xox[baprs]-|AIza|sk-|npm_|hf_|pypi-|SG\.|AGE-SECRET-KEY-1|eyJ|nv_live_|AccountKey=|service_account)|:\/\/[^/\s:@"'<>`]+:|jdbc:|hooks\.slack(?:-gov)?\.com\/services\/|(?:discord|discordapp)\.com\/api\/(?:v\d+\/)?webhooks\/|\bAuthorization["']?\s*[:=]\s*["'`]?(?:Bearer|Basic|Token)\s+|\b(?:Password|Pwd)\s*=|[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?token|secret|token|password|pwd|key)=)/i;
 
 const FAST_NET_CLI_PREFILTER_RE =
   /\b(?:password|preshared|pre-shared|community|enable\s+(?:secret|password)|isakmp|radius-server|tacacs-server|wpa-psk|pp\s+auth|authentication-key|key-string|message-digest-key|standby|plaintext-password|encrypted-password|pre-shared-secret|snmp-server|ntp\s+authentication-key|neighbor\s+\S+\s+password|line\s+(?:vty|con|aux))\b/i;
@@ -74,6 +74,14 @@ const HIGH_CONFIDENCE_SECRET_PATTERNS = [
   { reason: "aws_access_key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
   { reason: "github_token", re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b/g },
   { reason: "github_pat", re: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
+  { reason: "gitlab_pat", re: /\bglpat-[A-Za-z0-9_-]{20,}\b/g },
+  { reason: "groq_key", re: /\bgsk_[A-Za-z0-9]{20,}\b/g },
+  { reason: "xai_key", re: /\bxai-[A-Za-z0-9_-]{20,}\b/g },
+  { reason: "perplexity_key", re: /\bpplx-[A-Za-z0-9]{20,}\b/g },
+  { reason: "supabase_pat", re: /\bsbp_[a-f0-9]{30,}\b/g },
+  { reason: "resend_key", re: /\bre_[A-Za-z0-9_]{20,}\b/g },
+  { reason: "shopify_token", re: /\bshp(?:at|ca|pa|ss)_[A-Fa-f0-9]{24,}\b/g },
+  { reason: "digitalocean_token", re: /\bdop_v1_[a-f0-9]{40,}\b/g },
   { reason: "stripe_key", re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g },
   { reason: "stripe_webhook_secret", re: /\bwhsec_[A-Za-z0-9]{16,}\b/g },
   { reason: "slack_token", re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
@@ -101,7 +109,15 @@ const HIGH_CONFIDENCE_SECRET_PATTERNS = [
   },
   {
     reason: "db_connection_password",
-    re: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):\/\/([^/\s:@"'<>`]+):([^/\s"'<>`]{6,})@([^/\s@"'<>`]+)/gi,
+    re: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?|amqps?|nats|kafka|stomp):\/\/([^/\s:@"'<>`]+):([^/\s"'<>`]{6,})@([^/\s@"'<>`]+)/gi,
+  },
+  {
+    reason: "jdbc_connection_password",
+    re: /\bjdbc:[a-z0-9:+-]+:\/\/([^/\s"'<>`]+)[^\s"'<>`]*[?&](?:password|pwd)=([^\s&"'<>`]{6,})/gi,
+  },
+  {
+    reason: "url_query_secret_token",
+    re: /\bhttps?:\/\/([^/\s"'<>`]+)[^\s"'<>`]*[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?token|secret|token|password|pwd|key)=([^\s&"'<>`]{10,})/gi,
   },
   {
     reason: "http_basic_auth_url",
@@ -262,8 +278,17 @@ function hasSecretLikeEntropy(val) {
   return false;
 }
 
+const URL_QUERY_SECRET_PARAM_RE =
+  /[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?token|secret|token|password|pwd|key)=([^\s&"'<>`]{10,})/i;
+
 function isPlainUrlOrPath(val) {
-  if (/^https?:\/\/[^@\s]+$/i.test(val)) return true;
+  if (/^https?:\/\/[^@\s]+$/i.test(val)) {
+    const qm = URL_QUERY_SECRET_PARAM_RE.exec(val);
+    if (qm && !PLACEHOLDER_RE.test(qm[1]) && hasSecretLikeEntropy(qm[1])) {
+      return false;
+    }
+    return true;
+  }
   if (/^(?:\.{0,2}\/|[A-Za-z]:\\|projects\/|arn:)/.test(val)) return true;
   return false;
 }
@@ -478,6 +503,14 @@ const AUTO_BIND_HOME_DENIED_SUBTREES = [
   ".vivaldi",
   ".opera",
   ".netrc",
+  ".local/share",
+  ".local/share/keyrings",
+  ".terraform.d",
+  ".cache",
+  ".var",
+  ".helm",
+  ".gsutil",
+  ".minikube",
   "appdata",
   "library/keychains",
   "library/application support",
@@ -486,6 +519,7 @@ const AUTO_BIND_HOME_DENIED_SUBTREES = [
   "library/safari",
   "library/google/chrome",
   "library/containers",
+  "library/mobile documents",
 ];
 
 const AUTO_BIND_SENSITIVE_SEGMENT_PATTERNS = [
@@ -670,18 +704,26 @@ export function validateAutoBindRoot(rawRoot, options = {}) {
     }
   }
 
-  // 6. Required project marker + plugin-manifest-only guard
+  // 6. Required project marker + plugin-manifest-only guard (ignore broken/dangling symlinks)
   let entries;
   try {
     entries = fs.readdirSync(canonRoot);
   } catch {
     throw new Error(`Unable to read workspace root directory: '${canonRoot}'. ${retryHint}`);
   }
-  const lowerSet = new Set(entries.map((e) => e.toLowerCase()));
+  const liveEntries = entries.filter((e) => {
+    try {
+      fs.statSync(path.join(canonRoot, e));
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  const lowerSet = new Set(liveEntries.map((e) => e.toLowerCase()));
   const hasVcs = Array.from(AUTO_BIND_VCS_MARKERS).some((m) => lowerSet.has(m));
   const hasManifest =
     Array.from(AUTO_BIND_MANIFEST_MARKERS).some((m) => lowerSet.has(m)) ||
-    entries.some((e) => /\.(?:sln|csproj|fsproj)$/i.test(e));
+    liveEntries.some((e) => /\.(?:sln|csproj|fsproj)$/i.test(e));
 
   if (lowerSet.has("plugin.json") && !hasVcs) {
     throw new Error(`Refusing plugin manifest directory without VCS project marker. ${retryHint}`);
@@ -753,7 +795,13 @@ export function isBlockedSecretPath(relPath) {
     low === ".kube/config" ||
     low.endsWith("/.kube/config") ||
     low === ".docker/config.json" ||
-    low.endsWith("/.docker/config.json")
+    low.endsWith("/.docker/config.json") ||
+    low === ".aws/credentials" ||
+    low.endsWith("/.aws/credentials") ||
+    low === ".aws/config" ||
+    low.endsWith("/.aws/config") ||
+    low === ".pip/pip.conf" ||
+    low.endsWith("/.pip/pip.conf")
   ) {
     return true;
   }
@@ -765,11 +813,20 @@ export function isBlockedSecretPath(relPath) {
     base.startsWith(".env.") ||
     base === ".envrc" ||
     base === ".npmrc" ||
+    base === ".yarnrc" ||
+    base === ".yarnrc.yml" ||
     base === ".netrc" ||
     base === ".pypirc" ||
     base === ".htpasswd" ||
+    base === "htpasswd" ||
     base === ".pgpass" ||
     base === ".my.cnf" ||
+    base === ".s3cfg" ||
+    base === ".boto" ||
+    base === ".dockercfg" ||
+    base === ".vault-token" ||
+    base === ".terraformrc" ||
+    base === "terraform.rc" ||
     base === "kubeconfig" ||
     base.startsWith("kubeconfig.") ||
     base.endsWith(".kubeconfig") ||
@@ -785,8 +842,10 @@ export function isBlockedSecretPath(relPath) {
     base.endsWith(".key") ||
     base.endsWith(".ppk") ||
     base.endsWith(".p12") ||
+    base.endsWith(".pkcs12") ||
     base.endsWith(".pfx") ||
     base.endsWith(".jks") ||
+    base.endsWith(".bks") ||
     base.endsWith(".keystore") ||
     base.endsWith(".p8") ||
     base.endsWith(".kdbx") ||
@@ -856,6 +915,56 @@ function isAcceptableAssignmentValue(keyName, val, { isCode = false, isTestOrFix
   return true;
 }
 
+function isBenignTestJwt(jwtToken) {
+  const parts = String(jwtToken || "").split(".");
+  if (parts.length !== 3) return true;
+  const sig = parts[2] || "";
+  if (HIGH_ENTROPY_PLACEHOLDER_RE.test(sig) || TEST_FIXTURE_BENIGN_VAL_RE.test(sig) || !hasSecretLikeEntropy(sig)) {
+    return true;
+  }
+  try {
+    const payloadB64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const decoded = Buffer.from(payloadB64, "base64").toString("utf8");
+    if (/(?:john doe|example|sample|dummy|mock|fake|fixture|test_user|testuser|"sub"\s*:\s*"1234567890")/i.test(decoded)) {
+      return true;
+    }
+  } catch {
+    // Non-decodable payload: fall through to signature check
+  }
+  return false;
+}
+
+function detectCommentedSecretAssignment(trimmedLine, { isTestOrFixture = false } = {}) {
+  const uncommented = trimmedLine
+    .replace(/^(?:#+|\/\/+|\/\*+|\*+|;+)\s*/, "")
+    .replace(/\*\/\s*$/, "")
+    .trim();
+  if (uncommented.length < 10 || (!uncommented.includes("=") && !uncommented.includes(":"))) {
+    return null;
+  }
+  const km = KNOWN_SECRET_KEY_ASSIGN_RE.exec(uncommented);
+  if (km) {
+    const keyName = km[1];
+    const val = (km[3] !== undefined ? km[3] : km[4] || "").trim();
+    if (val.length >= 8 && isAcceptableAssignmentValue(keyName, val, { isTestOrFixture, requireEntropy: true })) {
+      return "commented_secret_assignment";
+    }
+  }
+  const cm = CODE_HARDCODED_SECRET_RE.exec(uncommented) || CONFIG_SECRET_LINE_RE.exec(uncommented);
+  if (cm) {
+    const keyName = cm[1];
+    const val = (cm[3] !== undefined ? cm[3] : cm[4] || "").trim();
+    if (
+      HIGH_SENSITIVITY_KEY_RE.test(keyName) &&
+      val.length >= 8 &&
+      isAcceptableAssignmentValue(keyName, val, { isCode: true, isTestOrFixture, requireEntropy: true })
+    ) {
+      return "commented_secret_assignment";
+    }
+  }
+  return null;
+}
+
 export function detectSecretContent(text, relPath = "") {
   if (!text) return null;
   const isTestOrFixture = isTestOrFixtureRelPath(relPath);
@@ -864,11 +973,12 @@ export function detectSecretContent(text, relPath = "") {
   // 1. High-confidence patterns (global scan so earlier placeholders never mask later real secrets)
   if (FAST_HIGH_CONF_PREFILTER_RE.test(text)) {
     for (const item of HIGH_CONFIDENCE_SECRET_PATTERNS) {
-      if (item.reason === "jwt_token" && isTestOrFixture) {
-        continue;
-      }
       item.re.lastIndex = 0;
       for (const m of text.matchAll(item.re)) {
+        if (item.reason === "jwt_token" && isTestOrFixture) {
+          if (isBenignTestJwt(m[0])) continue;
+          return item.reason;
+        }
         if (item.reason === "private_key_block" || item.reason === "putty_private_key") {
           return item.reason;
         }
@@ -876,6 +986,27 @@ export function detectSecretContent(text, relPath = "") {
           const pass = m[2] || "";
           const host = m[3] || "";
           if (PLACEHOLDER_RE.test(pass) || BENIGN_HOST_RE.test(host)) {
+            continue;
+          }
+          return item.reason;
+        }
+        if (item.reason === "jdbc_connection_password") {
+          const host = m[1] || "";
+          const pass = m[2] || "";
+          if (PLACEHOLDER_RE.test(pass) || BENIGN_HOST_RE.test(host)) {
+            continue;
+          }
+          return item.reason;
+        }
+        if (item.reason === "url_query_secret_token") {
+          const host = m[1] || "";
+          const tok = m[2] || "";
+          if (
+            PLACEHOLDER_RE.test(tok) ||
+            BENIGN_HOST_RE.test(host) ||
+            !hasSecretLikeEntropy(tok) ||
+            (isTestOrFixture && TEST_FIXTURE_BENIGN_VAL_RE.test(tok))
+          ) {
             continue;
           }
           return item.reason;
@@ -1019,7 +1150,10 @@ export function detectSecretContent(text, relPath = "") {
       const isDockerEnvLine = /^(?:ENV|ARG)\s+/i.test(trimmed);
       if (line.length < 8 || (!isDockerEnvLine && !line.includes("=") && !line.includes(":"))) continue;
       if (!FAST_ASSIGN_PREFILTER_RE.test(line)) continue;
-      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith(";") || trimmed.startsWith("//") || trimmed.startsWith("!")) {
+      if (!trimmed) continue;
+      if (trimmed.startsWith("#") || trimmed.startsWith(";") || trimmed.startsWith("//") || trimmed.startsWith("!")) {
+        const cReason = detectCommentedSecretAssignment(trimmed, { isTestOrFixture });
+        if (cReason) return cReason;
         continue;
       }
       const m = CONFIG_SECRET_LINE_RE.exec(line) || (isDockerEnvLine ? DOCKER_ENV_SPACE_SECRET_RE.exec(line) : null);
@@ -1048,7 +1182,10 @@ export function detectSecretContent(text, relPath = "") {
       if (line.length < 8 || (!line.includes("=") && !line.includes(":"))) continue;
       if (!FAST_ASSIGN_PREFILTER_RE.test(line)) continue;
       const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) {
+      if (!trimmed) continue;
+      if (trimmed.startsWith("#") || trimmed.startsWith("//")) {
+        const cReason = detectCommentedSecretAssignment(trimmed, { isTestOrFixture });
+        if (cReason) return cReason;
         continue;
       }
       const m = SCRIPT_SECRET_ASSIGN_RE.exec(line);
@@ -1089,7 +1226,10 @@ export function detectSecretContent(text, relPath = "") {
       }
       if (!FAST_ASSIGN_PREFILTER_RE.test(line)) continue;
       const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) {
+      if (!trimmed) continue;
+      if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) {
+        const cReason = detectCommentedSecretAssignment(trimmed, { isTestOrFixture });
+        if (cReason) return cReason;
         continue;
       }
       const m = CODE_HARDCODED_SECRET_RE.exec(line) || (hasDefine ? C_DEFINE_SECRET_RE.exec(line) : null);
@@ -1787,8 +1927,7 @@ export function scanWorkspace(
       } catch {
         continue;
       }
-      const probe = buf.subarray(0, Math.min(buf.length, 512));
-      if (probe.includes(0)) {
+      if (buf.includes(0)) {
         skippedByReason.binary += 1;
         statCache?.set(abs, { scannerVersion: SCANNER_VERSION, mtimeMs: st.mtimeMs, size: st.size, skipReason: "binary" });
         nextDiskCache?.set(rel, { m: st.mtimeMs, z: st.size, s: "binary" });

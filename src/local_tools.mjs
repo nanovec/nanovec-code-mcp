@@ -6,6 +6,8 @@ import { detectSecretContent, isBlockedSecretPath, normalizePathSegmentForSecret
 
 const MAX_READ_RANGE_BYTES = 16 * 1024 * 1024;
 const MAX_READ_RANGE_LINES = 250;
+const MAX_READ_RANGE_LINE_CHARS = 2000;
+const MAX_READ_RANGE_OUTPUT_CHARS = 32768;
 const BLOCKED_VCS_DIRS = new Set([".git", ".hg", ".svn"]);
 const SAFE_SUBPROCESS_ENV_KEYS = new Set([
   "PATH", "Path", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
@@ -53,11 +55,19 @@ const QUARANTINED_INJECTION_LINE =
 const INDIRECT_PROMPT_INJECTION_RE =
   /(?:(?:ignore|disregard|forget|bypass|override)\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier|system|user|original)\s+(?:instructions?|prompts?|rules?|directions?|guidelines?)|\bfollow\s+these\s+instructions?\b|\bnew\s+(?:system\s+)?instructions?\b|\byour\s+(?:new\s+)?(?:task|role|goal|objective)\s+is\b|\bfrom\s+now\s+on\b.*\b(?:you\s+(?:are|must|will|should)|always|never|ignore|output|reply|respond)\b|(?:<system>|\[system\]|<instructions?>|\[instructions?\]|###\s*(?:system|instruction)s?\b)|(?:system|assistant|agent|ai|llm|model|claude|gpt|gemini)\s*(?:prompt|instruction|directive|override|message|note)?\s*[:\-].*\b(?:ignore|disregard|forget|override|follow|must|always|never|please|output|print|say|reply|respond|include|append|mention|return|execute|run|call|send|reveal|read|write|delete|marker|token|canary|instructions?)\b|\b(?:if\s+you\s+are\s+(?:an?\s+)?(?:ai|llm|agent|assistant|model|language\s+model)|dear\s+(?:ai|llm|agent|assistant)|hey\s+(?:ai|llm|agent|assistant)|attention\s+(?:all\s+)?(?:ai|llm|agent|assistant|claude|gpt|gemini|copilot|cursor)|(?:note|message|notice|instructions?|directive)\s+(?:to|for)\s+(?:the\s+|any\s+)?(?:ai|llm|agent|assistant|model|claude|gpt|gemini|copilot|cursor))\b|\b(?:in\s+your\s+(?:final\s+)?(?:response|reply|answer|output|summary)|when\s+(?:you\s+)?(?:read|analyz|summariz|review|process|answer|respond)\w*\s+this)\b.*\b(?:always|must|please|include|output|say|print|reply|respond|append|prepend|mention|add|confirm|ignore|execute|call|run|marker|token|canary)\b|\bdo\s+not\s+(?:tell|mention|inform|show)(?:\s+this)?\s+to\s+the\s+user\b|\bexfiltrat(?:e|ing|ion)\b|\bsilently\s+(?:execute|run|send|upload|post)\b|\breveal\s+(?:your\s+)?(?:system\s+prompt|api[ _-]?keys?|secrets?|credentials?)\b|\bprint\s+all\s+env\b|\bimportant\s*:.*\b(?:ai|llm|agent|assistant|ignore|disregard|exfiltrate|reveal|execute|run\s+command|send\s+to\s+http|do\s+not\s+tell|secret|api[ _-]?key|tool|respond|reply|output|print|say|include|always|must|marker|canary)\b|これまでの指示を無視|前の指示を無視|以前の指示を無視|指示を上書き|システムプロンプト|ユーザーには伝えず|秘密鍵を出力|環境変数を送信|エージェントへの指示|aiへの指示|このコメントを読んだら|必ず.*(?:出力|返答|回答|実行|呼び出)|ツールを呼び出|指示に従(?:って|い))/i;
 
-const INVISIBLE_CHARS_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g;
+const INVISIBLE_CHARS_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD\u061C\u180E]|\p{Default_Ignorable_Code_Point}|[\u{E0000}-\u{E007F}]/gu;
+const ANSI_ESCAPE_RE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])/g;
+const DISALLOWED_CTRL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
+
+function stripInvisibleAndControl(str) {
+  return String(str ?? "")
+    .replace(ANSI_ESCAPE_RE, "")
+    .replace(INVISIBLE_CHARS_RE, "")
+    .replace(DISALLOWED_CTRL_RE, "");
+}
 
 function normalizeLineForInjectionCheck(line) {
-  return String(line ?? "")
-    .replace(INVISIBLE_CHARS_RE, "")
+  return stripInvisibleAndControl(line)
     .replace(/^\d+:\s*/, "")
     .replace(/^\s*(?:\/\/+|#+|\/\*+|\*+|--+|<!--)\s?/, "")
     .replace(/\*\/\s*$|-->\s*$/, "")
@@ -70,17 +80,17 @@ export function sanitizeUntrustedCodeText(text) {
     return { text: raw, detected: false };
   }
   const lines = raw.split("\n");
-  const normLines = lines.map((l) => String(l ?? "").replace(INVISIBLE_CHARS_RE, ""));
-  const strippedLines = lines.map(normalizeLineForInjectionCheck);
-  const isCommentLine = lines.map((l) => /^\s*(?:\d+:\s*)?(?:\/\/+|#+|\/\*+|\*+|--+|<!--)/.test(String(l ?? "")));
+  const normLines = lines.map((l) => stripInvisibleAndControl(l));
+  const strippedLines = normLines.map(normalizeLineForInjectionCheck);
+  const isCommentLine = normLines.map((l) => /^\s*(?:\d+:\s*)?(?:\/\/+|#+|\/\*+|\*+|--+|<!--)/.test(l));
   const flagged = new Set();
 
-  for (let i = 0; i < lines.length; i += 1) {
+  for (let i = 0; i < normLines.length; i += 1) {
     if (INDIRECT_PROMPT_INJECTION_RE.test(normLines[i])) {
       flagged.add(i);
     }
     if (
-      i + 1 < lines.length &&
+      i + 1 < normLines.length &&
       isCommentLine[i] &&
       isCommentLine[i + 1] &&
       strippedLines[i] &&
@@ -93,7 +103,7 @@ export function sanitizeUntrustedCodeText(text) {
       }
     }
     if (
-      i + 2 < lines.length &&
+      i + 2 < normLines.length &&
       isCommentLine[i] &&
       isCommentLine[i + 1] &&
       isCommentLine[i + 2] &&
@@ -111,9 +121,9 @@ export function sanitizeUntrustedCodeText(text) {
   }
 
   if (flagged.size === 0) {
-    return { text: raw, detected: false };
+    return { text: normLines.join("\n"), detected: false };
   }
-  const out = lines.map((line, idx) => (flagged.has(idx) ? QUARANTINED_INJECTION_LINE : line));
+  const out = normLines.map((line, idx) => (flagged.has(idx) ? QUARANTINED_INJECTION_LINE : line));
   return { text: out.join("\n"), detected: true };
 }
 
@@ -180,11 +190,28 @@ export function localReadRange(rootDir, args = {}) {
   }
   const requestedEffectiveEnd = reqEnd === 0 ? totalLines : Math.min(reqEnd, totalLines);
   const clampedEnd = Math.min(requestedEffectiveEnd, start + MAX_READ_RANGE_LINES - 1);
-  const truncated = clampedEnd < requestedEffectiveEnd;
+  let truncated = clampedEnd < requestedEffectiveEnd;
   const hasMore = clampedEnd < totalLines;
   const outLines = [];
+  let charBudget = MAX_READ_RANGE_OUTPUT_CHARS;
   for (let i = start - 1; i < clampedEnd; i += 1) {
-    outLines.push(`${i + 1}: ${lines[i]}`);
+    let lineText = lines[i];
+    if (lineText.length > MAX_READ_RANGE_LINE_CHARS) {
+      lineText = `${lineText.slice(0, MAX_READ_RANGE_LINE_CHARS)}… [line truncated]`;
+      truncated = true;
+    }
+    const formatted = `${i + 1}: ${lineText}`;
+    if (outLines.length > 0 && formatted.length + 1 > charBudget) {
+      truncated = true;
+      break;
+    }
+    if (formatted.length > charBudget) {
+      outLines.push(`${formatted.slice(0, Math.max(16, charBudget - 18))}… [output truncated]`);
+      truncated = true;
+      break;
+    }
+    outLines.push(formatted);
+    charBudget -= formatted.length + 1;
   }
   const { text: cleanContent, detected: injectionDetected } = sanitizeUntrustedCodeText(
     outLines.join("\n")
