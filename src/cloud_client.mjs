@@ -18,6 +18,18 @@ const DEFAULT_SESSION_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_CIRCUIT_THRESHOLD = 2;
 const DEFAULT_CIRCUIT_COOLDOWN_MS = 60_000;
 
+function computeManifestFingerprint(manifest) {
+  const hash = crypto.createHash("sha256");
+  const keys = Object.keys(manifest || {}).sort();
+  for (const k of keys) {
+    hash.update(k);
+    hash.update("\0");
+    hash.update(String(manifest[k] || ""));
+    hash.update("\n");
+  }
+  return hash.digest("hex");
+}
+
 export { DEFAULT_API_URL };
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
@@ -73,12 +85,23 @@ function formatHttpErrorBody(status, data) {
   return trimmed.length > 300 ? `${trimmed.slice(0, 297)}...` : trimmed;
 }
 
+const PKG_VERSION = (() => {
+  try {
+    const raw = fs.readFileSync(new URL("../package.json", import.meta.url), "utf8");
+    return String(JSON.parse(raw).version || "unknown").trim() || "unknown";
+  } catch {
+    return "unknown";
+  }
+})();
+
 export class CloudClient {
   constructor({
     apiUrl,
     apiKey,
     guestId = "",
     sessionId,
+    profile = "unknown",
+    clientVersion = PKG_VERSION,
     timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
     sessionMaxCalls = DEFAULT_SESSION_MAX_CALLS,
     sessionTtlMs = DEFAULT_SESSION_TTL_MS,
@@ -88,6 +111,13 @@ export class CloudClient {
   }) {
     this.apiUrl = validateApiUrl(apiUrl || DEFAULT_API_URL);
     this.apiKey = String(apiKey || "").trim();
+    this.profile = String(profile || "unknown").trim().toLowerCase() === "full"
+      ? "full"
+      : String(profile || "unknown").trim().toLowerCase() === "core"
+        ? "core"
+        : "unknown";
+    this.clientVersion = String(clientVersion || PKG_VERSION).trim() || "unknown";
+    this._pendingPrevSyncErr = "";
     const explicitGuest = String(guestId || "").trim();
     this.guestId = this.apiKey
       ? ""
@@ -111,6 +141,7 @@ export class CloudClient {
     this.timeoutMs = Math.max(1000, Number(timeoutMs) || DEFAULT_FETCH_TIMEOUT_MS);
     this.lastSyncedAt = new Map();
     this.lastScanMeta = new Map();
+    this.lastManifestFingerprints = new Map();
     this.syncedRoots = new Map();
     this.statCaches = new Map();
     this.sessionsByWorkspace = new Map();
@@ -182,7 +213,11 @@ export class CloudClient {
       this.circuitOpenUntil = 0;
     }
 
-    const headers = {};
+    const headers = {
+      "X-Nanovec-Client-Version": this.clientVersion,
+      "X-Nanovec-Profile": this.profile,
+      "X-Nanovec-Scanner-Version": String(SCANNER_VERSION),
+    };
     if (!anonymous) {
       if (this.apiKey) {
         headers.Authorization = `Bearer ${this.apiKey}`;
@@ -194,6 +229,10 @@ export class CloudClient {
         if (sid) {
           headers["X-Nanovec-Session"] = sid;
         }
+      }
+      if (endpoint === "/v1/sync/manifest" && this._pendingPrevSyncErr) {
+        headers["X-Nanovec-Prev-Sync-Err"] = this._pendingPrevSyncErr;
+        this._pendingPrevSyncErr = "";
       }
     }
     if (body !== null) {
@@ -219,6 +258,9 @@ export class CloudClient {
           continue;
         }
         if (!bypassCircuit) this._recordCircuitFailure();
+        if (endpoint === "/v1/sync/manifest" || endpoint === "/v1/sync/upload") {
+          this._pendingPrevSyncErr = "network_proxy";
+        }
         if (isTimeout) {
           const codeHint = hasProxyEnv() && process.env.NODE_USE_ENV_PROXY !== "1"
             ? " Hint: proxy env detected — restart with NODE_USE_ENV_PROXY=1."
@@ -279,6 +321,7 @@ export class CloudClient {
     }
     this.lastSyncedAt.delete(workspaceId);
     this.lastScanMeta.delete(workspaceId);
+    this.lastManifestFingerprints.delete(workspaceId);
     this.syncedRoots.delete(workspaceId);
     this.statCaches.delete(workspaceId);
     const cacheCleared = clearDiskScanCache(workspaceId);
@@ -289,30 +332,24 @@ export class CloudClient {
     const canon = fs.realpathSync(rootDir);
     assertSafeWorkspaceRoot(canon);
     const workspaceId = computeWorkspaceId(canon);
-    const now = Date.now();
+    const now = this.nowFn();
     const prevTs = this.lastSyncedAt.get(workspaceId) || 0;
     const prevMeta = this.lastScanMeta.get(workspaceId);
-    // Check debounce BEFORE touching the filesystem (0ms on rapid consecutive tool calls)
-    if (!force && prevMeta && now - prevTs < SYNC_DEBOUNCE_MS) {
-      return {
-        skipped_debounce: true,
-        workspace_id: workspaceId,
-        total_files: prevMeta.totalFiles,
-        skipped_secrets: prevMeta.skippedSecrets,
-        skipped_secret_contents: prevMeta.skippedSecretContents,
-      };
-    }
+    const prevFingerprint = this.lastManifestFingerprints.get(workspaceId) || "";
 
     let statCache = this.statCaches.get(workspaceId);
     if (!statCache) {
       statCache = new Map();
       this.statCaches.set(workspaceId, statCache);
     }
+    // Always run fast local stat-cached scan so immediate post-edit tool calls
+    // detect file additions, edits, or deletions even within SYNC_DEBOUNCE_MS.
     const scanned = scanWorkspace(canon, {
       statCache,
       lazyContent: true,
       retainFreshContent: true,
     });
+    const curFingerprint = computeManifestFingerprint(scanned.manifest);
     this.lastScanMeta.set(workspaceId, {
       totalFiles: scanned.files.size,
       skippedSecrets: scanned.skippedSecrets,
@@ -320,9 +357,24 @@ export class CloudClient {
       blockedProdSecretFiles: scanned.blockedProductionFiles?.length || 0,
     });
 
+    // Skip the network manifest round-trip ONLY when local files are provably unchanged
+    // within the debounce window. Any local edit/add/delete triggers immediate delta re-sync.
+    if (!force && prevMeta && prevFingerprint && prevFingerprint === curFingerprint && now - prevTs < SYNC_DEBOUNCE_MS) {
+      return {
+        skipped_debounce: true,
+        sync_mode: "unchanged_local",
+        workspace_id: workspaceId,
+        total_files: scanned.files.size,
+        skipped_secrets: scanned.skippedSecrets,
+        skipped_secret_contents: scanned.skippedByReason?.secret_content || 0,
+        blocked_prod_secret_files: scanned.blockedProductionFiles?.length || 0,
+      };
+    }
+
     const manResp = await this._jsonFetch("/v1/sync/manifest", "POST", {
       workspace_id: scanned.workspaceId,
       scanner_version: SCANNER_VERSION,
+      blocked_secret_files: scanned.skippedSecrets || 0,
       files: scanned.manifest,
       total_bytes: scanned.totalBytes,
     });
@@ -339,7 +391,8 @@ export class CloudClient {
 
     let lastUploadResp = null;
     if (needUpload.length === 0 && toDelete.length === 0 && wsExists) {
-      this.lastSyncedAt.set(scanned.workspaceId, Date.now());
+      this.lastSyncedAt.set(scanned.workspaceId, this.nowFn());
+      this.lastManifestFingerprints.set(scanned.workspaceId, curFingerprint);
       this.syncedRoots.set(scanned.workspaceId, canon);
       return {
         workspace_id: scanned.workspaceId,
@@ -400,7 +453,8 @@ export class CloudClient {
       lastUploadResp = upResp.data;
     }
 
-    this.lastSyncedAt.set(scanned.workspaceId, Date.now());
+    this.lastSyncedAt.set(scanned.workspaceId, this.nowFn());
+    this.lastManifestFingerprints.set(scanned.workspaceId, curFingerprint);
     this.syncedRoots.set(scanned.workspaceId, canon);
     return {
       workspace_id: scanned.workspaceId,

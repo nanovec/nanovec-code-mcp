@@ -7,7 +7,7 @@ const MAX_FILE_BYTES = 512 * 1024;
 // IMPORTANT: Bump SCANNER_VERSION whenever secret-detection rules, blocked paths,
 // or file-inclusion filters change so stale disk/in-process scan caches are invalidated
 // and previously cached "safe" files are re-scanned under the new rules.
-export const SCANNER_VERSION = 3;
+export const SCANNER_VERSION = 4;
 const SKIP_DIRS = new Set([
   ".git",
   ".hg",
@@ -230,10 +230,10 @@ const UI_LABEL_PHRASE_RE =
   /\b(?:enter your|please enter|invalid password|wrong password|forgot password|confirm password|reset password|current password|new password)\b/i;
 
 const BENIGN_KEY_SUFFIX_RE =
-  /(?:(?:^|[_.-])(?:label|hint|message|msg|placeholder|title|error|help|desc|description|text|prompt|field|column|header|env|var|file|path|url|uri|type|format|mode|policy|rules?|min|max|length|regex|pattern|required|optional|enabled|disabled|header_name|name|ref|id)|[a-z](?:Header|Url|Uri|Path|Env|Var|Name|Ref|Hint|Label|Title|Msg|Message|Desc|Description|Text|Prompt|Error|Help|Placeholder|Type|Format|Mode|Policy|Rules?|Min|Max|Length|Regex|Pattern|Required|Optional|Enabled|Disabled|Id))$/;
+  /(?:(?:^|[_.-])(?:label|hint|message|msg|placeholder|title|error|help|desc|description|text|prompt|field|column|header|env|var|file|path|url|uri|type|format|mode|policy|rules?|min|max|length|regex|regexp?|pattern|strings?|chars?|charset|alphabet|prefix|suffix|realm|scheme|scopes?|matcher|validator|parser|extractor|encoding|algorithm|alg|required|optional|enabled|disabled|header_name|name|ref|id)|[a-z](?:Header|Url|Uri|Path|Env|Var|Name|Ref|Hint|Label|Title|Msg|Message|Desc|Description|Text|Prompt|Error|Help|Placeholder|Type|Format|Mode|Policy|Rules?|Min|Max|Length|Regex|Regexp?|Pattern|Strings?|Chars?|Charset|Alphabet|Prefix|Suffix|Realm|Scheme|Scopes?|Matcher|Validator|Parser|Extractor|Encoding|Algorithm|Alg|Required|Optional|Enabled|Disabled|Id))$/;
 
 const PROSE_OR_PATTERN_SUFFIX_RE =
-  /(?:label|hint|message|msg|placeholder|title|error|help|desc|description|text|prompt|regex|pattern|format)$/i;
+  /(?:label|hint|message|msg|placeholder|title|error|help|desc|description|text|prompt|regex|regexp?|pattern|strings?|chars?|charset|alphabet)$/i;
 
 const ENV_VAR_REF_RE =
   /^(?:\$\{[A-Za-z_][A-Za-z0-9_.:-]*\}|\$\([A-Za-z_][A-Za-z0-9_.-]*\)|\$(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)|env\.[A-Za-z_][A-Za-z0-9_.]*)$/;
@@ -387,6 +387,18 @@ function isLocaleFilePath(relPath) {
   return false;
 }
 
+function isRegexPatternLiteral(val) {
+  if (!val || /\s/.test(val)) return false;
+  // Character class definitions / regex syntax fragments (e.g. "[A-Za-z0-9._~+/-]+=*", "^[a-z0-9_-]+$")
+  if (/^\[[^\]\r\n]{4,}\](?:[+*?]|{\d+(?:,\d*)?}|\\[A-Za-z]|[.=*/+-])*$/.test(val)) {
+    return true;
+  }
+  if (/^\^.*(?:\\.|\[[^\]]+\]).*\$?$/.test(val) || /\\(?:d|w|s|b)\+?(?:\[|\(|\{|$)/.test(val)) {
+    return true;
+  }
+  return false;
+}
+
 function isBenignConfigValue(keyName, val, { isCode = false } = {}) {
   const lowVal = val.toLowerCase();
   const keyStr = String(keyName || "");
@@ -398,7 +410,14 @@ function isBenignConfigValue(keyName, val, { isCode = false } = {}) {
   if (PLACEHOLDER_RE.test(val)) return true;
   if (UI_LABEL_PHRASE_RE.test(val)) return true;
   if (ENV_VAR_REF_RE.test(val)) return true;
-  if (isCode && !HIGH_SENSITIVITY_KEY_RE.test(keyStr) && KEBAB_RESOURCE_SLUG_RE.test(val)) return true;
+  if (isCode && isRegexPatternLiteral(val)) return true;
+  if (isCode && !HIGH_SENSITIVITY_KEY_RE.test(keyStr)) {
+    if (KEBAB_RESOURCE_SLUG_RE.test(val)) return true;
+    // Lowercase snake_case protocol/error constants (e.g. "invalid_token", "insufficient_scope")
+    if (/^[a-z]{2,}(?:_[a-z]{2,}){1,3}$/.test(val)) return true;
+    // Plain lowercase or uppercase single words / HTTP constants (e.g. "authorization", "BEARER")
+    if (/^[a-z]{6,24}$/.test(val) || /^[A-Z][A-Z0-9_]{2,}$/.test(val)) return true;
+  }
   return false;
 }
 

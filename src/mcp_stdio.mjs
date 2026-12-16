@@ -20,6 +20,11 @@ export const CORE_TOOL_NAMES = new Set([
   "code_read_range",
 ]);
 
+export const EAGER_TOOL_META = Object.freeze({
+  "antigravity/alwaysLoad": true,
+  "anthropic/alwaysLoad": true,
+});
+
 export function normalizeProfile(profile) {
   const p = String(profile || "core").trim().toLowerCase();
   if (p === "full") return "full";
@@ -295,12 +300,19 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
       },
     },
   ];
+  const attachCoreMeta = (tools) =>
+    tools.map((t) =>
+      CORE_TOOL_NAMES.has(t.name)
+        ? { ...t, _meta: { ...EAGER_TOOL_META } }
+        : t
+    );
+
   const isFull = normalizeProfile(profile) === "full";
   const list = isFull ? all : all.filter((t) => CORE_TOOL_NAMES.has(t.name));
   if (isFull) {
-    return list;
+    return attachCoreMeta(list);
   }
-  return list.map((t) => {
+  const coreList = list.map((t) => {
     if (t.name !== "code_search") return t;
     const props = {
       query: { type: "string" },
@@ -322,6 +334,7 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
       },
     };
   });
+  return attachCoreMeta(coreList);
 }
 
 function isWithinDirectory(baseDir, targetDir) {
@@ -353,7 +366,7 @@ export class McpSession {
     this.pinnedRoots = [];
     this.localDeltasByRoot = new Map();
     this.profile = normalizeProfile(profile);
-    this.cloud = new CloudClient({ apiUrl, apiKey });
+    this.cloud = new CloudClient({ apiUrl, apiKey, profile: this.profile, clientVersion: CLIENT_VERSION });
     this.localDelta = new LocalSessionDelta();
 
     if (this.autoBindRoot) {

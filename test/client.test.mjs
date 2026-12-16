@@ -1,5 +1,6 @@
 ﻿import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -21,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.20)", () => {
-  assert.equal(PKG_VERSION, "0.9.20");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.22)", () => {
+  assert.equal(PKG_VERSION, "0.9.22");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -30,6 +31,42 @@ test("CLIENT_VERSION and CLI --version match package.json (0.9.20)", () => {
     { encoding: "utf8" }
   ).trim();
   assert.equal(cliOut, PKG_VERSION);
+});
+
+test("core 4 tools include alwaysLoad _meta on both core and full profiles while non-core full tools omit _meta", async () => {
+  const expectedMeta = {
+    "antigravity/alwaysLoad": true,
+    "anthropic/alwaysLoad": true,
+  };
+  const expectedNames = ["code_search", "code_impact", "code_read_range", "call_graph"];
+
+  for (const [profile, autoBindRoot] of [
+    ["core", false],
+    ["core", true],
+    ["full", false],
+    ["full", true],
+  ]) {
+    const tools = cloudToolDefinitions(profile, { autoBindRoot });
+    for (const name of expectedNames) {
+      const t = tools.find((item) => item.name === name);
+      assert.ok(t, `missing ${name} in profile=${profile}`);
+      assert.deepEqual(t._meta, expectedMeta, `expected alwaysLoad _meta on ${name} (profile=${profile}, autoBindRoot=${autoBindRoot})`);
+    }
+    for (const t of tools) {
+      if (!expectedNames.includes(t.name)) {
+        assert.equal(t._meta, undefined, `unexpected _meta on non-core tool ${t.name}`);
+      }
+    }
+  }
+
+  const sess = new McpSession({ defaultRoot: process.cwd(), profile: "core", autoBindRoot: true });
+  const listRes = await sess.handleRequest({ jsonrpc: "2.0", id: 99, method: "tools/list", params: {} });
+  const rawTools = JSON.parse(JSON.stringify(listRes)).result.tools;
+  assert.equal(rawTools.length, 4);
+  for (const name of expectedNames) {
+    const t = rawTools.find((item) => item.name === name);
+    assert.deepEqual(t._meta, expectedMeta);
+  }
 });
 
 test("core tool schemas are slimmed while full retains adaptive_cutoff, and call_graph/code_impact options remain bounded", () => {
@@ -2459,4 +2496,199 @@ test("Plan C-rev: NANOVEC_ROOT env var takes precedence in --root auto mode and 
     else process.env.NANOVEC_ALLOW_HOME_ROOT = prevAllowHome;
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
+});
+
+test("P0-1: same MCP session immediately delta re-syncs after local file edit within debounce window and finds new symbol at Hit@1", async () => {
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "nv-p01-delta-"));
+  const serverFiles = new Map();
+  let manifestCalls = 0;
+  let uploadCalls = 0;
+
+  const srv = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => {
+      raw += c;
+    });
+    req.on("end", () => {
+      const body = raw ? JSON.parse(raw) : {};
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/v1/sync/manifest") {
+        manifestCalls += 1;
+        const incoming = body.files || {};
+        const needUpload = [];
+        for (const [rel, sha] of Object.entries(incoming)) {
+          if (serverFiles.get(rel)?.sha !== sha) {
+            needUpload.push(rel);
+          }
+        }
+        const toDelete = [];
+        for (const rel of serverFiles.keys()) {
+          if (!(rel in incoming)) toDelete.push(rel);
+        }
+        res.end(
+          JSON.stringify({
+            workspace_exists: serverFiles.size > 0,
+            need_upload: needUpload,
+            to_delete: toDelete,
+          })
+        );
+        return;
+      }
+      if (req.url === "/v1/sync/upload") {
+        uploadCalls += 1;
+        for (const f of body.files || []) {
+          const sha = crypto.createHash("sha256").update(f.content, "utf8").digest("hex");
+          serverFiles.set(f.path, { content: f.content, sha });
+        }
+        for (const del of body.deletions || []) {
+          serverFiles.delete(del);
+        }
+        res.end(
+          JSON.stringify({
+            sync_mode: uploadCalls === 1 ? "full_rebuild" : "incremental",
+            sync: { updated: (body.files || []).length },
+          })
+        );
+        return;
+      }
+      if (req.url === "/v1/mcp/call") {
+        const q = String(body.arguments?.query || "");
+        const hits = [];
+        for (const [rel, entry] of serverFiles.entries()) {
+          if (entry.content.includes(q)) {
+            hits.push({
+              path: rel,
+              symbol: q,
+              start_line: 1,
+              end_line: 5,
+              score: 0.99,
+              text: entry.content,
+            });
+          }
+        }
+        res.end(
+          JSON.stringify({
+            result: {
+              query: q,
+              confidence: hits.length > 0 ? "high" : "low",
+              coverage_status: hits.length > 0 ? "strong" : "none_of_the_above",
+              total_hits: hits.length,
+              hits,
+            },
+          })
+        );
+        return;
+      }
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: "NOT_FOUND" }));
+    });
+  });
+
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const { port } = srv.address();
+  const prevAllowHttp = process.env.NANOVEC_ALLOW_INSECURE_HTTP;
+  process.env.NANOVEC_ALLOW_INSECURE_HTTP = "1";
+
+  try {
+    fs.mkdirSync(path.join(tmpRepo, ".git"), { recursive: true });
+    const appPath = path.join(tmpRepo, "app.ts");
+    fs.writeFileSync(appPath, "export function initialHandler() { return 1; }\n");
+
+    const sess = new McpSession({
+      defaultRoot: tmpRepo,
+      apiUrl: `http://127.0.0.1:${port}`,
+      apiKey: "nv_live_p01_test",
+      profile: "core",
+    });
+
+    // 1. Initial sync + search
+    const r1 = await sess.handleRequest({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "code_search", arguments: { query: "initialHandler" } },
+    });
+    assert.notEqual(r1.result.isError, true);
+    const p1 = JSON.parse(r1.result.content[0].text);
+    assert.equal(p1.hits[0]?.symbol, "initialHandler");
+    assert.equal(manifestCalls, 1);
+    assert.equal(uploadCalls, 1);
+
+    // 2. Consecutive search with NO local edit within debounce window skips network manifest
+    const r2 = await sess.handleRequest({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "code_search", arguments: { query: "initialHandler" } },
+    });
+    assert.notEqual(r2.result.isError, true);
+    assert.equal(manifestCalls, 1, "unchanged workspace within debounce should skip manifest round-trip");
+
+    // 3. Immediately append a new function (0ms wait — still well inside SYNC_DEBOUNCE_MS)
+    fs.appendFileSync(
+      appPath,
+      "\nexport function newlyAddedDeltaSymbol() { return 42; }\n"
+    );
+
+    // 4. Immediate code_search in the SAME MCP session must trigger delta re-sync and hit #1
+    const r3 = await sess.handleRequest({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "code_search", arguments: { query: "newlyAddedDeltaSymbol" } },
+    });
+    assert.notEqual(r3.result.isError, true);
+    const p3 = JSON.parse(r3.result.content[0].text);
+    assert.equal(manifestCalls, 2, "local edit must bypass debounce and trigger manifest check");
+    assert.equal(uploadCalls, 2, "local edit must upload changed file immediately");
+    assert.equal(p3.hits.length, 1);
+    assert.equal(p3.hits[0].path, "app.ts");
+    assert.equal(p3.hits[0].symbol, "newlyAddedDeltaSymbol");
+  } finally {
+    if (prevAllowHttp === undefined) delete process.env.NANOVEC_ALLOW_INSECURE_HTTP;
+    else process.env.NANOVEC_ALLOW_INSECURE_HTTP = prevAllowHttp;
+    srv.closeAllConnections?.();
+    srv.close();
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});
+
+test("P1-4: auth middleware code with RFC token regexes and protocol slugs is allowed while hardcoded real secrets remain blocked", () => {
+  const safeBearerAuthMiddleware = [
+    "const TOKEN_STRINGS = '[A-Za-z0-9._~+/-]+=*'",
+    "const tokenRegex = new RegExp(`^Bearer +(${TOKEN_STRINGS}) *$`)",
+    "const headerToken = 'invalid_token'",
+    "const tokenPrefix = 'Bearer '",
+    "const authScheme = 'Bearer'",
+    "export const bearerAuth = (options: { token?: string; realm?: string }) => {",
+    "  const realm = options.realm || 'BearerAuth'",
+    "  return async (c: any, next: any) => {",
+    "    const header = c.req.header('Authorization')",
+    "    if (!header) return c.text('Unauthorized', 401, { 'WWW-Authenticate': `${authScheme} realm=\"${realm}\"` })",
+    "    await next()",
+    "  }",
+    "}",
+  ].join("\n");
+
+  assert.equal(
+    detectSecretContent(safeBearerAuthMiddleware, "src/middleware/bearer-auth/index.ts"),
+    null,
+    "legitimate auth middleware implementation should not trigger code_hardcoded_secret"
+  );
+
+  // Real hardcoded secrets in auth middleware MUST still be blocked
+  const realTokenSuffix = ["RealProdAuthToken", "998877Xz"].join("");
+  assert.equal(
+    detectSecretContent(`const defaultApiToken = "${realTokenSuffix}";\n`, "src/middleware/bearer-auth/index.ts"),
+    "code_hardcoded_secret"
+  );
+  const realHeaderToken = ["Bearer ", "live_9f8e7d6c5b4a3210fedcba"].join("");
+  assert.equal(
+    detectSecretContent(`const headers = { Authorization: "${realHeaderToken}" };\n`, "src/middleware/bearer-auth/index.ts"),
+    "auth_header_secret"
+  );
+  assert.equal(
+    detectSecretContent(`const stripeFallback = "${["sk", "live", "AbCdEfGhIjKlMnOpQrSt1234"].join("_")}";\n`, "src/middleware/bearer-auth/index.ts"),
+    "stripe_key"
+  );
 });

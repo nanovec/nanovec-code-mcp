@@ -60,8 +60,9 @@ printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@latest setup --key-std
 
 ## How It Works
 
-- **Default profile (`--profile core`, 4 tools)** — `code_search`, `code_impact`, `call_graph`, and local `code_read_range`. It focuses on what plain `grep` cannot do, so your agent keeps using native `grep` for simple one-word lookups.
+- **Default profile (`--profile core`, 4 tools)** — `code_search(query, top_k=3, path_prefix, lang, kind)`, `code_impact(target, path, receiver, max_hops, verbose)`, `call_graph(symbol, direction, depth, lang, path, max_results, max_chars)`, and local `code_read_range(path, start_line, end_line, force_full)` (with `--root auto`, `root` is also exposed). `code_search` returns ranked locations and a focused top-1 snippet by default, while `grep` remains preferred for simple 1-word literal lookups.
 - **Full profile (`--profile full`, 16 tools)** — Adds `code_symbol`, `code_grep`, `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check`, `code_idioms`, `project_memory`, and `workspace_sync`.
+- **Versioning** — `nanovec-mcp` (CLI/npm client package, install with `npx -y nanovec-mcp@latest`) and the cloud analysis engine (`NanoVec Engine`, reported via `/v1/health`) follow independent semantic versions.
 - **Local where it counts** — `code_read_range` and `code_check` run 100% locally and use zero cloud quota.
 
 ## Security & Privacy
