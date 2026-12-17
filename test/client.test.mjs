@@ -22,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.24)", () => {
-  assert.equal(PKG_VERSION, "0.9.24");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.25)", () => {
+  assert.equal(PKG_VERSION, "0.9.25");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -2936,4 +2936,30 @@ test("initialize returns compact instructions and core 4 tools lead with action 
 
   const resList = await sess.handleRequest({ jsonrpc: "2.0", id: 3, method: "resources/list", params: {} });
   assert.ok(resList.result.resources.some((r) => r.uri === SKILL_RESOURCE_URI));
+});
+
+test("core 4 tools declare readOnlyHint annotations and autoBindRoot adds first-call root instruction", async () => {
+  const expectedReadOnly = {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  };
+  for (const profile of ["core", "full"]) {
+    const tools = cloudToolDefinitions(profile, { autoBindRoot: true });
+    for (const name of ["code_search", "code_impact", "call_graph", "code_read_range"]) {
+      const t = tools.find((item) => item.name === name);
+      assert.deepEqual(t.annotations, expectedReadOnly, `expected read-only annotations on ${name} (${profile})`);
+    }
+    if (profile === "full") {
+      const pm = tools.find((item) => item.name === "project_memory");
+      assert.equal(pm.annotations.readOnlyHint, false);
+      const cc = tools.find((item) => item.name === "code_check");
+      assert.equal(cc.annotations.readOnlyHint, false);
+    }
+  }
+
+  const autoSess = new McpSession({ defaultRoot: "", profile: "core", autoBindRoot: true });
+  const initAuto = await autoSess.handleRequest({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+  assert.match(initAuto.result.instructions, /Pass the active workspace absolute path in 'root' on your first call/);
 });

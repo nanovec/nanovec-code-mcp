@@ -26,6 +26,32 @@ export const EAGER_TOOL_META = Object.freeze({
   "anthropic/alwaysLoad": true,
 });
 
+const READ_ONLY_ANNOTATIONS = Object.freeze({
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+});
+
+const TOOL_ANNOTATIONS_BY_NAME = Object.freeze({
+  code_check: Object.freeze({
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  }),
+  project_memory: Object.freeze({
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  }),
+});
+
+function toolAnnotationsFor(name) {
+  return { ...(TOOL_ANNOTATIONS_BY_NAME[name] || READ_ONLY_ANNOTATIONS) };
+}
+
 export function normalizeProfile(profile) {
   const p = String(profile || "core").trim().toLowerCase();
   if (p === "full") return "full";
@@ -302,11 +328,12 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
     },
   ];
   const attachCoreMeta = (tools) =>
-    tools.map((t) =>
-      CORE_TOOL_NAMES.has(t.name)
-        ? { ...t, _meta: { ...EAGER_TOOL_META } }
-        : t
-    );
+    tools.map((t) => {
+      const base = { ...t, annotations: toolAnnotationsFor(t.name) };
+      return CORE_TOOL_NAMES.has(t.name)
+        ? { ...base, _meta: { ...EAGER_TOOL_META } }
+        : base;
+    });
 
   const isFull = normalizeProfile(profile) === "full";
   const list = isFull ? all : all.filter((t) => CORE_TOOL_NAMES.has(t.name));
@@ -323,7 +350,7 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
       kind: { type: "string" },
     };
     if (autoBindRoot) {
-      props.root = { type: "string", description: "Workspace absolute path" };
+      props.root = { type: "string", description: "Active workspace absolute path (pass on first call in auto-root mode)" };
     }
     return {
       name: "code_search",
@@ -521,7 +548,10 @@ export class McpSession {
             title: "NanoVec Cloud Thin MCP Client",
             version: CLIENT_VERSION,
           },
-          instructions: MCP_INITIALIZE_INSTRUCTIONS,
+          instructions:
+            this.autoBindRoot && !this.activeRoot
+              ? `${MCP_INITIALIZE_INSTRUCTIONS}\n- Pass the active workspace absolute path in 'root' on your first call.`
+              : MCP_INITIALIZE_INSTRUCTIONS,
         },
       };
     }

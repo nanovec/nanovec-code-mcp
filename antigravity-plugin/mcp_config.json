@@ -2,7 +2,7 @@
   "mcpServers": {
     "nanovec-code": {
       "command": "npx",
-      "args": ["-y", "nanovec-mcp@0.9.24", "--root", "auto"]
+      "args": ["-y", "nanovec-mcp@0.9.25", "--root", "auto"]
     }
   }
 }
