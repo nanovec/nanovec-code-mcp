@@ -13,7 +13,7 @@ import { localCodeCheck, localReadRange, LocalSessionDelta, resolveSafeLocalPath
 import * as fmtMod from "../src/mcp_formatter.mjs";
 import { formatCodeImpactResult, formatCodeSearchResult } from "../src/mcp_formatter.mjs";
 import { CLIENT_VERSION, McpSession, SKILL_RESOURCE_URI, cloudToolDefinitions } from "../src/mcp_stdio.mjs";
-import { initAgentRules, NANOVEC_RULE_BODY } from "../src/rules_init.mjs";
+import { initAgentRules, MCP_INITIALIZE_INSTRUCTIONS, NANOVEC_RULE_BODY } from "../src/rules_init.mjs";
 import * as scannerMod from "../src/scanner.mjs";
 import { detectSecretContent, isBlockedSecretPath, readUploadFileContent, scanWorkspace } from "../src/scanner.mjs";
 import { runSetupWizard } from "../src/setup_wizard.mjs";
@@ -22,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.23)", () => {
-  assert.equal(PKG_VERSION, "0.9.23");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.24)", () => {
+  assert.equal(PKG_VERSION, "0.9.24");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -2909,4 +2909,31 @@ test("CloudClient caches 413 sync failure per workspace, short-circuits subseque
     srv.close();
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
+});
+
+test("initialize returns compact instructions and core 4 tools lead with action cues while skill resource stays intact", async () => {
+  const sess = new McpSession({ defaultRoot: process.cwd(), profile: "core" });
+
+  const initRes = await sess.handleRequest({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+  assert.equal(initRes.result.instructions, MCP_INITIALIZE_INSTRUCTIONS);
+  assert.ok(initRes.result.instructions.length <= 480, `instructions too long: ${initRes.result.instructions.length} chars`);
+  assert.match(initRes.result.instructions, /code_search/i);
+  assert.match(initRes.result.instructions, /code_impact/i);
+  assert.match(initRes.result.instructions, /code_read_range/i);
+  assert.match(initRes.result.instructions, /quota/i);
+
+  for (const profile of ["core", "full"]) {
+    const tools = cloudToolDefinitions(profile);
+    const byName = Object.fromEntries(tools.map((t) => [t.name, t.description]));
+    assert.match(byName.code_search, /^Start here before grep\/find/i);
+    assert.match(byName.code_impact, /^Call before renaming, deleting, or changing/i);
+    assert.match(byName.call_graph, /^Use when tracing multi-hop callers or callees/i);
+    assert.match(byName.code_read_range, /^Use instead of whole-file reads/i);
+  }
+
+  const listRes = await sess.handleRequest({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+  assert.equal(listRes.result.tools.length, 4);
+
+  const resList = await sess.handleRequest({ jsonrpc: "2.0", id: 3, method: "resources/list", params: {} });
+  assert.ok(resList.result.resources.some((r) => r.uri === SKILL_RESOURCE_URI));
 });

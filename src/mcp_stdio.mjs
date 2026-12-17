@@ -3,6 +3,7 @@ import path from "node:path";
 import { CloudClient } from "./cloud_client.mjs";
 import { localCodeCheck, localReadRange, LocalSessionDelta } from "./local_tools.mjs";
 import { formatMcpToolOutput } from "./mcp_formatter.mjs";
+import { MCP_INITIALIZE_INSTRUCTIONS } from "./rules_init.mjs";
 import { MAX_AUTO_BOUND_ROOTS, validateAutoBindRoot } from "./scanner.mjs";
 
 const PKG_JSON = JSON.parse(
@@ -88,7 +89,7 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
     },
     {
       name: "code_search",
-      description: "Fast multilingual (EN/JA/ZH/KO & more) codebase search across 13 programming languages returning symbol locations, top-1 match snippet, and line ranges (default top_k: 3).",
+      description: "Start here before grep/find for concept, cross-cutting, or multilingual code exploration. Fast multilingual (EN/JA/ZH/KO & more) codebase search across 13 programming languages returning symbol locations, top-1 match snippet, and line ranges (default top_k: 3).",
       inputSchema: {
         type: "object",
         required: ["query"],
@@ -176,7 +177,7 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
     },
     {
       name: "call_graph",
-      description: "Builds bounded intra-workspace callers/callees graph (depth 1..3; supports Type.Method).",
+      description: "Use when tracing multi-hop callers or callees across files. Builds bounded intra-workspace callers/callees graph (depth 1..3; supports Type.Method).",
       inputSchema: {
         type: "object",
         required: ["symbol"],
@@ -194,7 +195,7 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
     },
     {
       name: "code_impact",
-      description: "Static change impact for a file or symbol (callers, affected tests; verbose expands samples).",
+      description: "Call before renaming, deleting, or changing a symbol's signature or public contract (skip for internal-only edits). Static change impact for a file or symbol (callers, affected tests; verbose expands samples).",
       inputSchema: {
         type: "object",
         required: ["target"],
@@ -210,7 +211,7 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
     },
     {
       name: "code_read_range",
-      description: "Reads bounded 1-based line range from a local file (executed 100% locally).",
+      description: "Use instead of whole-file reads when you only need lines around a code_search hit. Reads bounded 1-based line range from a local file (executed 100% locally).",
       inputSchema: {
         type: "object",
         required: ["path"],
@@ -326,7 +327,7 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
     }
     return {
       name: "code_search",
-      description: "Multilingual codebase search across 13 languages returning symbol locations and top-1 snippet (default top_k: 3).",
+      description: "Start here before grep/find for concept, cross-cutting, or multilingual code exploration. Multilingual codebase search across 13 languages returning symbol locations and top-1 snippet (default top_k: 3).",
       inputSchema: {
         type: "object",
         required: ["query"],
@@ -520,6 +521,7 @@ export class McpSession {
             title: "NanoVec Cloud Thin MCP Client",
             version: CLIENT_VERSION,
           },
+          instructions: MCP_INITIALIZE_INSTRUCTIONS,
         },
       };
     }
