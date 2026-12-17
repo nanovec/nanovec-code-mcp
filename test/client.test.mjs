@@ -22,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.22)", () => {
-  assert.equal(PKG_VERSION, "0.9.22");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.23)", () => {
+  assert.equal(PKG_VERSION, "0.9.23");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -2691,4 +2691,222 @@ test("P1-4: auth middleware code with RFC token regexes and protocol slugs is al
     detectSecretContent(`const stripeFallback = "${["sk", "live", "AbCdEfGhIjKlMnOpQrSt1234"].join("_")}";\n`, "src/middleware/bearer-auth/index.ts"),
     "stripe_key"
   );
+});
+
+test("syncWorkspace splits >1000 small files under 6MB into <=1000-file staged batches (2500 -> 1000+1000+500)", async () => {
+  const uploadBatches = [];
+  let manifestFilesCount = 0;
+
+  const srv = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const ch of req) chunks.push(ch);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+
+    if (req.url === "/v1/sync/manifest") {
+      const keys = Object.keys(body.files || {});
+      manifestFilesCount = keys.length;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ workspace_exists: false, need_upload: keys, to_delete: [] }));
+      return;
+    }
+    if (req.url === "/v1/sync/upload") {
+      uploadBatches.push({
+        count: (body.files || []).length,
+        sync_id: body.sync_id || null,
+        stage_only: body.stage_only,
+        commit: body.commit,
+        deletions: (body.deletions || []).length,
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify(
+          body.stage_only
+            ? { staged: true, sync_id: body.sync_id }
+            : { sync_mode: "full", ram_bytes: 512 * 1024 }
+        )
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const { port } = srv.address();
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "nv-batch-files-"));
+  const prevAllowHttp = process.env.NANOVEC_ALLOW_INSECURE_HTTP;
+  process.env.NANOVEC_ALLOW_INSECURE_HTTP = "1";
+
+  try {
+    fs.mkdirSync(path.join(tmpRepo, ".git"), { recursive: true });
+    for (let i = 0; i < 2500; i += 1) {
+      const dir = path.join(tmpRepo, `d${Math.floor(i / 250)}`);
+      if (i % 250 === 0) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `f${i}.ts`), `export const v${i}=${i};\n`);
+    }
+
+    const client = new CloudClient({
+      apiUrl: `http://127.0.0.1:${port}`,
+      apiKey: "nv_live_batch_files_test",
+    });
+    const res = await client.syncWorkspace(tmpRepo, false);
+    assert.equal(manifestFilesCount, 2500);
+    assert.equal(res.uploaded_files, 2500);
+    assert.equal(uploadBatches.length, 3);
+    assert.deepEqual(
+      uploadBatches.map((b) => [b.count, b.stage_only, b.commit]),
+      [
+        [1000, true, false],
+        [1000, true, false],
+        [500, false, true],
+      ]
+    );
+    assert.ok(uploadBatches[0].sync_id);
+    assert.equal(uploadBatches[1].sync_id, uploadBatches[0].sync_id);
+    assert.equal(uploadBatches[2].sync_id, uploadBatches[0].sync_id);
+  } finally {
+    if (prevAllowHttp === undefined) delete process.env.NANOVEC_ALLOW_INSECURE_HTTP;
+    else process.env.NANOVEC_ALLOW_INSECURE_HTTP = prevAllowHttp;
+    srv.closeAllConnections?.();
+    srv.close();
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});
+
+test("CloudClient caches 413 sync failure per workspace, short-circuits subsequent callTool calls, and clears on force=true or purgeWorkspace", async () => {
+  let manifestCalls = 0;
+  let uploadCalls = 0;
+  let mcpCalls = 0;
+  let purgeCalls = 0;
+  let failUpload413 = true;
+  let syncedOnServer = false;
+
+  const srv = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const ch of req) chunks.push(ch);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+
+    if (req.url === "/v1/sync/manifest") {
+      manifestCalls += 1;
+      const keys = Object.keys(body.files || {});
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          workspace_exists: syncedOnServer,
+          need_upload: syncedOnServer ? keys.filter((k) => k === "b.ts") : keys,
+          to_delete: [],
+        })
+      );
+      return;
+    }
+    if (req.url === "/v1/sync/upload") {
+      uploadCalls += 1;
+      if (failUpload413) {
+        res.writeHead(413, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: "TOO_MANY_FILES",
+            message: "Upload batch exceeds file count limit (2000).",
+          })
+        );
+        return;
+      }
+      syncedOnServer = true;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ sync_mode: "full", ram_bytes: 128 }));
+      return;
+    }
+    if (req.url === "/v1/mcp/call") {
+      mcpCalls += 1;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ result: { hits: [{ path: "app.ts", symbol: "ok" }] } }));
+      return;
+    }
+    if (req.method === "DELETE" && req.url?.startsWith("/v1/workspace/")) {
+      purgeCalls += 1;
+      syncedOnServer = false;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ purged: true }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const { port } = srv.address();
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "nv-413-cache-"));
+  const prevAllowHttp = process.env.NANOVEC_ALLOW_INSECURE_HTTP;
+  process.env.NANOVEC_ALLOW_INSECURE_HTTP = "1";
+
+  try {
+    fs.mkdirSync(path.join(tmpRepo, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, "app.ts"), "export const ok = 1;\n");
+
+    const client = new CloudClient({
+      apiUrl: `http://127.0.0.1:${port}`,
+      apiKey: "nv_live_413_cache_test",
+    });
+
+    // 1. First callTool hits 413 on /v1/sync/upload and throws with --root / .nanovecignore guidance
+    await assert.rejects(
+      () => client.callTool(tmpRepo, "code_search", { query: "ok" }),
+      (err) => {
+        assert.match(err.message, /413 TOO_MANY_FILES/);
+        assert.match(err.message, /--root/);
+        assert.match(err.message, /\.nanovecignore/);
+        return true;
+      }
+    );
+    assert.equal(manifestCalls, 1);
+    assert.equal(uploadCalls, 1);
+    assert.equal(mcpCalls, 0);
+
+    // 2. Subsequent callTool in same session immediately fails WITHOUT sending any HTTP request
+    await assert.rejects(
+      () => client.callTool(tmpRepo, "code_search", { query: "ok" }),
+      (err) => {
+        assert.match(err.message, /413 TOO_MANY_FILES/);
+        assert.match(err.message, /--root/);
+        assert.match(err.message, /\.nanovecignore/);
+        return true;
+      }
+    );
+    assert.equal(manifestCalls, 1, "cached 413 error must skip /v1/sync/manifest");
+    assert.equal(uploadCalls, 1, "cached 413 error must skip /v1/sync/upload");
+    assert.equal(mcpCalls, 0, "cached 413 error must skip /v1/mcp/call");
+
+    // 3. force=true clears cached 413 error and allows retry to succeed
+    failUpload413 = false;
+    const forced = await client.syncWorkspace(tmpRepo, true);
+    assert.equal(forced.uploaded_files, 1);
+    assert.equal(manifestCalls, 2);
+    assert.equal(uploadCalls, 2);
+
+    const okCall = await client.callTool(tmpRepo, "code_search", { query: "ok" });
+    assert.equal(okCall.result.hits[0].path, "app.ts");
+    assert.equal(mcpCalls, 1);
+
+    // 4. Re-trigger 413 via forced resync after local file addition, then verify purgeWorkspace() clears cached error
+    fs.writeFileSync(path.join(tmpRepo, "b.ts"), "export const b = 2;\n");
+    failUpload413 = true;
+    await assert.rejects(() => client.syncWorkspace(tmpRepo, true), /413 TOO_MANY_FILES/);
+    const manifestBeforeCachedReject = manifestCalls;
+    await assert.rejects(() => client.callTool(tmpRepo, "code_search", { query: "ok" }), /413 TOO_MANY_FILES/);
+    assert.equal(manifestCalls, manifestBeforeCachedReject);
+    assert.equal(mcpCalls, 1);
+
+    await client.purgeWorkspace(tmpRepo);
+    assert.equal(purgeCalls, 1);
+    failUpload413 = false;
+    const afterPurge = await client.callTool(tmpRepo, "code_search", { query: "ok" });
+    assert.equal(afterPurge.result.hits[0].path, "app.ts");
+    assert.equal(mcpCalls, 2);
+  } finally {
+    if (prevAllowHttp === undefined) delete process.env.NANOVEC_ALLOW_INSECURE_HTTP;
+    else process.env.NANOVEC_ALLOW_INSECURE_HTTP = prevAllowHttp;
+    srv.closeAllConnections?.();
+    srv.close();
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
 });

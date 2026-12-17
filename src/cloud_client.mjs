@@ -12,6 +12,7 @@ import {
 
 const SYNC_DEBOUNCE_MS = 2000;
 const MAX_BATCH_BYTES = 6 * 1024 * 1024;
+const MAX_BATCH_FILES = 1000;
 const DEFAULT_FETCH_TIMEOUT_MS = 25_000;
 const DEFAULT_SESSION_MAX_CALLS = 12;
 const DEFAULT_SESSION_TTL_MS = 5 * 60 * 1000;
@@ -144,7 +145,19 @@ export class CloudClient {
     this.lastManifestFingerprints = new Map();
     this.syncedRoots = new Map();
     this.statCaches = new Map();
+    this.failedSyncErrors = new Map();
     this.sessionsByWorkspace = new Map();
+  }
+
+  _buildSyncError(stage, resp, fileCount) {
+    const errCode = resp.data?.error ? ` ${resp.data.error}` : "";
+    const detail = formatHttpErrorBody(resp.status, resp.data);
+    if (resp.status === 413) {
+      return new Error(
+        `${stage} failed (${resp.status}${errCode}): ${detail}. Use --root <subdir> to scope a smaller directory or exclude extra files in .nanovecignore (matched ${fileCount} files), then retry with workspace_sync.`
+      );
+    }
+    return new Error(`${stage} failed (${resp.status}${errCode}): ${detail}`);
   }
 
   _nextSessionId(workspaceKey = "") {
@@ -324,6 +337,7 @@ export class CloudClient {
     this.lastManifestFingerprints.delete(workspaceId);
     this.syncedRoots.delete(workspaceId);
     this.statCaches.delete(workspaceId);
+    this.failedSyncErrors.delete(workspaceId);
     const cacheCleared = clearDiskScanCache(workspaceId);
     return { purged: true, workspace_id: workspaceId, status: r.status, cache_cleared: cacheCleared };
   }
@@ -332,6 +346,14 @@ export class CloudClient {
     const canon = fs.realpathSync(rootDir);
     assertSafeWorkspaceRoot(canon);
     const workspaceId = computeWorkspaceId(canon);
+    if (force) {
+      this.failedSyncErrors.delete(workspaceId);
+    } else {
+      const cachedErr = this.failedSyncErrors.get(workspaceId);
+      if (cachedErr) {
+        throw cachedErr;
+      }
+    }
     const now = this.nowFn();
     const prevTs = this.lastSyncedAt.get(workspaceId) || 0;
     const prevMeta = this.lastScanMeta.get(workspaceId);
@@ -379,10 +401,11 @@ export class CloudClient {
       total_bytes: scanned.totalBytes,
     });
     if (!manResp.ok) {
-      const errCode = manResp.data?.error ? ` ${manResp.data.error}` : "";
-      throw new Error(
-        `manifest sync failed (${manResp.status}${errCode}): ${formatHttpErrorBody(manResp.status, manResp.data)}`
-      );
+      const err = this._buildSyncError("manifest sync", manResp, scanned.files.size);
+      if (manResp.status === 413) {
+        this.failedSyncErrors.set(workspaceId, err);
+      }
+      throw err;
     }
 
     const needUpload = Array.isArray(manResp.data.need_upload) ? manResp.data.need_upload : [];
@@ -408,7 +431,7 @@ export class CloudClient {
       };
     }
 
-    // Batch uploads into <= 6MB chunks; apply deletions on final batch
+    // Batch uploads into <= 6MB and <= 1000-file chunks; apply deletions on final batch
     const batches = [];
     let current = [];
     let currentBytes = 0;
@@ -416,7 +439,7 @@ export class CloudClient {
       const entry = scanned.files.get(rel);
       if (!entry) continue;
       const content = entry.content !== null ? entry.content : readUploadFileContent(entry.abs, rel, canon);
-      if (current.length > 0 && currentBytes + entry.bytes > MAX_BATCH_BYTES) {
+      if (current.length > 0 && (currentBytes + entry.bytes > MAX_BATCH_BYTES || current.length >= MAX_BATCH_FILES)) {
         batches.push(current);
         current = [];
         currentBytes = 0;
@@ -445,13 +468,16 @@ export class CloudClient {
       }
       const upResp = await this._jsonFetch("/v1/sync/upload", "POST", payload);
       if (!upResp.ok) {
-        const errCode = upResp.data?.error ? ` ${upResp.data.error}` : "";
-        throw new Error(
-          `upload failed (${upResp.status}${errCode}): ${formatHttpErrorBody(upResp.status, upResp.data)}`
-        );
+        const err = this._buildSyncError("upload", upResp, scanned.files.size);
+        if (upResp.status === 413) {
+          this.failedSyncErrors.set(workspaceId, err);
+        }
+        throw err;
       }
       lastUploadResp = upResp.data;
     }
+
+    this.failedSyncErrors.delete(scanned.workspaceId);
 
     this.lastSyncedAt.set(scanned.workspaceId, this.nowFn());
     this.lastManifestFingerprints.set(scanned.workspaceId, curFingerprint);
