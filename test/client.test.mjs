@@ -22,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.25)", () => {
-  assert.equal(PKG_VERSION, "0.9.25");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.26)", () => {
+  assert.equal(PKG_VERSION, "0.9.26");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -2962,4 +2962,21 @@ test("core 4 tools declare readOnlyHint annotations and autoBindRoot adds first-
   const autoSess = new McpSession({ defaultRoot: "", profile: "core", autoBindRoot: true });
   const initAuto = await autoSess.handleRequest({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   assert.match(initAuto.result.instructions, /Pass the active workspace absolute path in 'root' on your first call/);
+});
+
+test("setup defaults to nanovec-mcp@stable, supports --floating (@latest) and --pin (exact version)", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nv-setup-stable-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "index.js"), "export const x = 1;\n");
+    const defRes = runSetupWizard(tmp, { client: "claude", dryRun: true });
+    assert.equal(defRes.packageSpec, "nanovec-mcp@stable");
+
+    const floatRes = runSetupWizard(tmp, { client: "claude", floating: true, dryRun: true });
+    assert.equal(floatRes.packageSpec, "nanovec-mcp@latest");
+
+    const pinRes = runSetupWizard(tmp, { client: "claude", pin: true, dryRun: true });
+    assert.equal(pinRes.packageSpec, `nanovec-mcp@${CLIENT_VERSION}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

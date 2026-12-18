@@ -16,7 +16,7 @@ function printHelp() {
       `nanovec-mcp v${CLIENT_VERSION} — Zero-dependency MCP client for NanoVec Code Cloud`,
       "",
       "Usage:",
-      "  nanovec-mcp setup [--root DIR] [--client auto|claude|cursor|opencode|codex|antigravity|all] [--key KEY | --key-stdin] [--floating] [--dry-run]",
+      "  nanovec-mcp setup [--root DIR] [--client auto|claude|cursor|opencode|codex|antigravity|all] [--key KEY | --key-stdin] [--floating | --pin] [--dry-run]",
       "  nanovec-mcp [--root DIR] [--profile core|full] [--api-url URL] [--api-key KEY] [--allow-external-roots]",
       "  nanovec-mcp --dry-run [--root DIR] [--json]",
       "  nanovec-mcp init-rules [--root DIR] [--target auto|agents|claude|cursor|all] [--dry-run]",
@@ -27,7 +27,8 @@ function printHelp() {
       "  --root DIR              Workspace root directory (default: current directory or NANOVEC_ROOT)",
       "  --client NAME           For setup: auto (default), claude, cursor, opencode, codex, antigravity, or all",
       "  --profile NAME          Tool schema profile: core (4 tools, default) or full (16 tools)",
-      "  --floating              For setup: write nanovec-mcp@latest instead of pinning current version",
+      "  --floating              For setup: write nanovec-mcp@latest instead of default nanovec-mcp@stable",
+      "  --pin                   For setup: pin the exact current version (nanovec-mcp@X.Y.Z) instead of @stable",
       "  --key-stdin             For setup: read API key from piped stdin (avoids shell history exposure)",
       "  --allow-external-roots  Allow tool arguments.root outside the configured --root boundary",
       "  --dry-run               Preview actions/files with 0 writes and 0 network calls",
@@ -76,6 +77,7 @@ export function parseArgs(
   let profile = env.NANOVEC_PROFILE || "core";
   let client = "auto";
   let floating = false;
+  let pin = false;
   let allowExternalRoots = false;
   let dryRun = false;
   let jsonOut = false;
@@ -126,6 +128,8 @@ export function parseArgs(
       keyStdin = true;
     } else if (flag === "--floating") {
       floating = true;
+    } else if (flag === "--pin") {
+      pin = true;
     } else if (flag === "--allow-external-roots") {
       allowExternalRoots = true;
     } else if (flag === "--dry-run") {
@@ -164,6 +168,7 @@ export function parseArgs(
     profile: normalizeProfile(profile),
     client,
     floating,
+    pin,
     allowExternalRoots,
     dryRun,
     jsonOut,
@@ -217,6 +222,7 @@ if (opts.command === "setup") {
     apiKey: opts.explicitKey || process.env.NANOVEC_API_KEY || "",
     profile: opts.profile,
     floating: opts.floating,
+    pin: opts.pin,
     dryRun: opts.dryRun,
   });
   if (!opts.jsonOut) {

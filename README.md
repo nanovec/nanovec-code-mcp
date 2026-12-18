@@ -21,19 +21,19 @@ No Docker, no GPU, and zero npm dependencies. Node.js 18+ is all you need.
 Run inside your repository:
 
 ```bash
-npx -y nanovec-mcp@latest setup
+npx -y nanovec-mcp@stable setup
 ```
 
 For Antigravity (or install via the bundled [Antigravity Plugin](./antigravity-plugin/README.md)):
 
 ```bash
-npx -y nanovec-mcp@latest setup --client antigravity
+npx -y nanovec-mcp@stable setup --client antigravity
 ```
 
 Want to see exactly what would be synced before connecting? Preview locally with zero network calls:
 
 ```bash
-npx -y nanovec-mcp@latest --dry-run --root .
+npx -y nanovec-mcp@stable --dry-run --root .
 ```
 
 `setup` pins the installed version in your project MCP config (pass `--floating` if you prefer `@latest`) and appends concise AI usage rules (`AGENTS.md` / `CLAUDE.md`) without touching your existing servers. API keys are stored outside your repo in `~/.nanovec/credentials.json` (`0600`) — never in git-tracked project files.
@@ -41,7 +41,7 @@ npx -y nanovec-mcp@latest --dry-run --root .
 Check your saved tokens and remaining quota anytime, including in keyless guest mode:
 
 ```bash
-npx -y nanovec-mcp@latest stats
+npx -y nanovec-mcp@stable stats
 ```
 
 ## Pricing
@@ -55,14 +55,14 @@ npx -y nanovec-mcp@latest stats
 Get a free key at https://nanovec.dev/#pricing and save it outside git, without leaving it in your shell history:
 
 ```bash
-printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@latest setup --key-stdin
+printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@stable setup --key-stdin
 ```
 
 ## How It Works
 
 - **Default profile (`--profile core`, 4 tools)** — `code_search(query, top_k=3, path_prefix, lang, kind)`, `code_impact(target, path, receiver, max_hops, verbose)`, `call_graph(symbol, direction, depth, lang, path, max_results, max_chars)`, and local `code_read_range(path, start_line, end_line, force_full)` (with `--root auto`, `root` is also exposed). `code_search` returns ranked locations and a focused top-1 snippet by default, while `grep` remains preferred for simple 1-word literal lookups.
 - **Full profile (`--profile full`, 16 tools)** — Adds `code_symbol`, `code_grep`, `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check`, `code_idioms`, `project_memory`, and `workspace_sync`.
-- **Versioning** — `nanovec-mcp` (CLI/npm client package, install with `npx -y nanovec-mcp@latest`) and the cloud analysis engine (`NanoVec Engine`, reported via `/v1/health`) follow independent semantic versions.
+- **Versioning** — `nanovec-mcp` (CLI/npm client package, install with `npx -y nanovec-mcp@stable`) and the cloud analysis engine (`NanoVec Engine`, reported via `/v1/health`) follow independent semantic versions.
 - **Local where it counts** — `code_read_range` and `code_check` run 100% locally and use zero cloud quota.
 
 ## Security & Privacy
@@ -84,7 +84,7 @@ If you prefer to configure your client yourself instead of running `setup`:
   "mcpServers": {
     "nanovec-code": {
       "command": "npx",
-      "args": ["-y", "nanovec-mcp@latest", "--root", "."]
+      "args": ["-y", "nanovec-mcp@stable", "--root", "."]
     }
   }
 }
@@ -95,7 +95,7 @@ If you prefer to configure your client yourself instead of running `setup`:
 ```toml
 [mcp_servers.nanovec-code]
 command = "npx"
-args = ["-y", "nanovec-mcp@latest", "--root", "."]
+args = ["-y", "nanovec-mcp@stable", "--root", "."]
 ```
 
 **OpenCode (`opencode.json`)**
@@ -106,7 +106,7 @@ args = ["-y", "nanovec-mcp@latest", "--root", "."]
   "mcp": {
     "nanovec-code": {
       "type": "local",
-      "command": ["npx", "-y", "nanovec-mcp@latest", "--root", "."],
+      "command": ["npx", "-y", "nanovec-mcp@stable", "--root", "."],
       "enabled": true
     }
   }
@@ -116,13 +116,13 @@ args = ["-y", "nanovec-mcp@latest", "--root", "."]
 **Claude Code CLI**
 
 ```bash
-claude mcp add nanovec-code -- npx -y nanovec-mcp@latest --root .
+claude mcp add nanovec-code -- npx -y nanovec-mcp@stable --root .
 ```
 
 After manual configuration, add the agent rules once so your AI actively uses NanoVec:
 
 ```bash
-npx -y nanovec-mcp@latest init-rules
+npx -y nanovec-mcp@stable init-rules
 ```
 
 ## Glama MCP Server Listing
@@ -136,7 +136,7 @@ Visit the [NanoVec MCP listing on Glama](https://glama.ai/mcp/servers/warifudev/
 ## 日本語サマリー
 
 - **特長**: Antigravity / Claude Code の上限が長持ちします。あなたは1文しか打っていないのに、エージェントは大量のファイルを読み、その荷物を以後の毎ターン運び続けます。NanoVecはその探索を1回の検索に置き換え、荷物が積み上がるのを止めます。コード探索で消費される単発検索ペイロードを、公開OSSベンチマークで最大82%削減しました。Docker / GPU / 重量モデルは不要で、13言語に対応し、多言語クエリからのコード検索と、修正前の影響調査を1コマンドで追加できます。
-- **登録不要・1コマンドで月100回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を実行するだけで、MCP設定とAI向けルール追記が完了します（Antigravityは `--client antigravity` または同梱の [Antigravity Plugin](./antigravity-plugin/README.md) に対応）。
+- **登録不要・1コマンドで月100回お試し**: リポジトリで `npx -y nanovec-mcp@stable setup` を実行するだけで、MCP設定とAI向けルール追記が完了します（Antigravityは `--client antigravity` または同梱の [Antigravity Plugin](./antigravity-plugin/README.md) に対応）。
 - **料金**: Guest 100回/月（登録不要・10 MB）/ Free 1,000回/月（GitHub・Google認証、クレカ不要・10 MB）/ Pro 10,000回/月 $9/月（50 MB）。
 - **安心のローカル防御**: `.env` や秘密鍵、トークン類は送信前にローカルでファイル単位で遮断され、`--dry-run` で送信対象を事前確認できます。ソースはサーバーのディスクに保存されず、メモリ上の索引は60分の無操作または `nanovec-mcp purge` で即時消去されます。
 - **ライセンス**: MIT License ([LICENSE](./LICENSE))

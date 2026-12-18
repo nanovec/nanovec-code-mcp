@@ -13,14 +13,16 @@ function normalizeSetupClient(raw) {
   return VALID_SETUP_CLIENTS.has(c) ? c : "auto";
 }
 
-function buildPackageSpec(floating = false) {
-  return floating ? "nanovec-mcp@latest" : `nanovec-mcp@${CLIENT_VERSION}`;
+function buildPackageSpec({ floating = false, pin = false } = {}) {
+  if (pin) return `nanovec-mcp@${CLIENT_VERSION}`;
+  if (floating) return "nanovec-mcp@latest";
+  return "nanovec-mcp@stable";
 }
 
-function buildServerEntry({ profile, floating = false, rootArg = "." }) {
+function buildServerEntry({ profile, floating = false, pin = false, rootArg = "." }) {
   // Never write plaintext API keys into git-trackable project MCP configs!
   // Keys are stored strictly outside the repo in ~/.nanovec/credentials.json (0600) or NANOVEC_API_KEY env.
-  const args = ["-y", buildPackageSpec(floating), "--root", rootArg];
+  const args = ["-y", buildPackageSpec({ floating, pin }), "--root", rootArg];
   if (profile === "full") {
     args.push("--profile", "full");
   }
@@ -125,7 +127,7 @@ function upsertJsonMcpConfig(absPath, rootKey, serverName, serverObj, { dryRun =
   };
 }
 
-function upsertCodexToml(absPath, { profile, floating = false, dryRun = false, stopDir = "" }) {
+function upsertCodexToml(absPath, { profile, floating = false, pin = false, dryRun = false, stopDir = "" }) {
   if (hasSymlinkInWriteTarget(absPath, stopDir)) {
     return { path: absPath, status: "skipped_symlink", error: "refusing to write through symlink" };
   }
@@ -134,7 +136,7 @@ function upsertCodexToml(absPath, { profile, floating = false, dryRun = false, s
   const markerStart = "# nanovec-code:start";
   const markerEnd = "# nanovec-code:end";
 
-  const pkgSpec = buildPackageSpec(floating);
+  const pkgSpec = buildPackageSpec({ floating, pin });
   const args = profile === "full"
     ? `["-y", "${pkgSpec}", "--root", ".", "--profile", "full"]`
     : `["-y", "${pkgSpec}", "--root", "."]`;
@@ -176,6 +178,7 @@ export function runSetupWizard(
     apiKey = "",
     profile = "core",
     floating = false,
+    pin = false,
     configDir = "",
     homeDir = "",
     antigravityConfigPath = "",
@@ -195,8 +198,8 @@ export function runSetupWizard(
   const mode = hasKey ? "api_key" : "guest_trial";
 
   const configChanges = [];
-  const stdEntry = buildServerEntry({ profile, floating, rootArg: "." });
-  const agEntry = buildServerEntry({ profile, floating, rootArg: canonRoot });
+  const stdEntry = buildServerEntry({ profile, floating, pin, rootArg: "." });
+  const agEntry = buildServerEntry({ profile, floating, pin, rootArg: canonRoot });
 
   // Detect which MCP config(s) to write (always 0 secrets inside project files)
   let detected = [];
@@ -262,6 +265,7 @@ export function runSetupWizard(
         upsertCodexToml(path.join(canonRoot, ".codex", "config.toml"), {
           profile,
           floating,
+          pin,
           dryRun,
           stopDir: canonRoot,
         })
@@ -348,7 +352,7 @@ export function runSetupWizard(
     notices,
     warnings,
     profile,
-    packageSpec: buildPackageSpec(floating),
+    packageSpec: buildPackageSpec({ floating, pin }),
     mode,
     dryRun,
     credentials,
