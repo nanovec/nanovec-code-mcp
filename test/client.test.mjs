@@ -22,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.28)", () => {
-  assert.equal(PKG_VERSION, "0.9.28");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.29)", () => {
+  assert.equal(PKG_VERSION, "0.9.29");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -3156,4 +3156,45 @@ test("v0.9.28 P0: code_impact omits duplicate legacy callers when direct/indirec
   assert.equal(small.indirect_callers.length, 2);
   assert.equal(small.truncated, undefined);
   assert.equal(small.completeness, "COMPLETE");
+});
+
+test("v0.9.29 P2: default code_impact prioritizes direct/indirect_callers over long affected_files/tests lists within 800-char budget", () => {
+  const heavyMultihop = {
+    target: "resolveConfig",
+    target_kind: "symbol",
+    symbol_found: true,
+    risk_level: "high",
+    reference_count: 42,
+    direct_callers: [
+      "createServer",
+      "buildApp",
+      "previewServer",
+      "optimizeDeps",
+      "loadConfigFromFile",
+      "createBuilder",
+    ],
+    indirect_callers: [
+      "cliDevAction",
+      "cliBuildAction",
+      "cliPreviewAction",
+      "startViteServer",
+      "runVitestWorker",
+    ],
+    affected_files: Array.from({ length: 12 }, (_, i) => `packages/vite/src/node/server/module_${i}/handler_impl.ts`),
+    affected_tests: Array.from({ length: 10 }, (_, i) => `packages/vite/src/node/__tests__/module_${i}_integration.spec.ts`),
+    direct_tests: Array.from({ length: 5 }, (_, i) => `packages/vite/src/node/__tests__/direct_${i}.spec.ts`),
+    reverse_importers: Array.from({ length: 5 }, (_, i) => `packages/vite/src/node/importer_${i}.ts`),
+    completeness: "COMPLETE",
+  };
+
+  const out = formatCodeImpactResult(heavyMultihop, { verbose: false });
+  const len = JSON.stringify(out).length;
+  assert.ok(len <= 800, `default code_impact exceeded 800 chars: ${len}`);
+  assert.ok(out.direct_callers.length >= 4, `expected >= 4 direct_callers, got ${out.direct_callers.length}`);
+  assert.ok(out.indirect_callers.length >= 4, `expected >= 4 indirect_callers, got ${out.indirect_callers.length}`);
+  assert.ok(out.affected_files.length <= 2, `affected_files should be compact (${out.affected_files.length})`);
+  assert.equal(out.affected_files_total, 12);
+  assert.equal(out.affected_tests_total, 10);
+  assert.equal(out.truncated, true);
+  assert.equal(out.completeness, "PARTIAL");
 });

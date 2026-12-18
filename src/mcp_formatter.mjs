@@ -429,7 +429,17 @@ export function formatCodeImpactResult(raw, { metrics = null, targetRoot = "", v
   }
   const isVerbose = Boolean(verbose);
   const charBudget = isVerbose ? MAX_CODE_IMPACT_CHARS_VERBOSE : MAX_CODE_IMPACT_CHARS;
-  const maxListItems = isVerbose ? MAX_IMPACT_LIST_ITEMS_VERBOSE : MAX_IMPACT_LIST_ITEMS;
+  const hasDirectCallers = Array.isArray(raw.direct_callers);
+  const hasIndirectCallers = Array.isArray(raw.indirect_callers);
+  const hasSplitCallers =
+    (hasDirectCallers && raw.direct_callers.length > 0) ||
+    (hasIndirectCallers && raw.indirect_callers.length > 0) ||
+    (hasDirectCallers && hasIndirectCallers);
+  const maxListItems = isVerbose
+    ? MAX_IMPACT_LIST_ITEMS_VERBOSE
+    : hasSplitCallers
+      ? 2
+      : MAX_IMPACT_LIST_ITEMS;
   const maxCallers = isVerbose ? MAX_IMPACT_CALLERS_VERBOSE : MAX_IMPACT_CALLERS;
   const maxSampleRefs = isVerbose ? MAX_IMPACT_SAMPLE_REFS_VERBOSE : MAX_IMPACT_SAMPLE_REFS;
   let wasTruncated = raw.truncated === true;
@@ -468,13 +478,6 @@ export function formatCodeImpactResult(raw, { metrics = null, targetRoot = "", v
     const other = arr.filter((c) => isTestOrBenchName(c));
     return [...prod, ...other];
   };
-
-  const hasDirectCallers = Array.isArray(raw.direct_callers);
-  const hasIndirectCallers = Array.isArray(raw.indirect_callers);
-  const hasSplitCallers =
-    (hasDirectCallers && raw.direct_callers.length > 0) ||
-    (hasIndirectCallers && raw.indirect_callers.length > 0) ||
-    (hasDirectCallers && hasIndirectCallers);
 
   if (hasDirectCallers) {
     const orderedDirect = orderProdFirst(raw.direct_callers);
@@ -611,23 +614,37 @@ export function formatCodeImpactResult(raw, { metrics = null, targetRoot = "", v
     delete out.callers_note;
     serialized = JSON.stringify(out);
   }
-  // Trim secondary test/file lists first so direct_callers + indirect_callers preserve 6-8+ callers in default budget
-  const trimListBudget = [
-    ["direct_tests", "direct_tests_total", 1],
+  // Trim secondary file/test lists first so direct_callers + indirect_callers keep maximum room in default budget
+  const trimSecondaryLists = [
+    ["direct_tests", "direct_tests_total", hasSplitCallers && !isVerbose ? 0 : 1],
+    ["reverse_importers", "reverse_importers_total", hasSplitCallers && !isVerbose ? 0 : 1],
     ["affected_tests", "affected_tests_total", 1],
     ["affected_files", "affected_files_total", 1],
-    ["reverse_importers", "reverse_importers_total", 1],
-    ["indirect_callers", "indirect_callers_total", 3],
-    ["direct_callers", "direct_callers_total", 3],
-    ["indirect_callers", "indirect_callers_total", 1],
-    ["direct_callers", "direct_callers_total", 1],
   ];
-  for (const [listKey, totalKey, minKeep] of trimListBudget) {
+  for (const [listKey, totalKey, minKeep] of trimSecondaryLists) {
     if (serialized.length <= charBudget) break;
     if (!Array.isArray(out[listKey]) || out[listKey].length <= minKeep) continue;
     if (!out[totalKey]) out[totalKey] = out[listKey].length;
     while (serialized.length > charBudget && out[listKey].length > minKeep) {
       out[listKey].pop();
+      applyTruncated();
+      serialized = JSON.stringify(out);
+    }
+    if (minKeep === 0 && out[listKey].length === 0) {
+      delete out[listKey];
+      serialized = JSON.stringify(out);
+    }
+  }
+  // If still over budget with split callers, trim symmetrically from whichever of direct_callers / indirect_callers is longer
+  if (serialized.length > charBudget && hasSplitCallers) {
+    while (serialized.length > charBudget) {
+      const dLen = Array.isArray(out.direct_callers) ? out.direct_callers.length : 0;
+      const iLen = Array.isArray(out.indirect_callers) ? out.indirect_callers.length : 0;
+      if (dLen <= 1 && iLen <= 1) break;
+      const key = iLen > dLen ? "indirect_callers" : "direct_callers";
+      const totalKey = key === "indirect_callers" ? "indirect_callers_total" : "direct_callers_total";
+      if (!out[totalKey]) out[totalKey] = out[key].length;
+      out[key].pop();
       applyTruncated();
       serialized = JSON.stringify(out);
     }
