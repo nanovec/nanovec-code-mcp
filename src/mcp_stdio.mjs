@@ -682,6 +682,7 @@ export class McpSession {
             args: cleanArgs,
             cloudRes,
             targetRoot: cloudRoot,
+            verbose: Boolean(cleanArgs?.verbose),
           });
         }
         if (resolved.newlyBound && resultVal && typeof resultVal === "object" && !Array.isArray(resultVal)) {
