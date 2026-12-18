@@ -95,6 +95,19 @@ const PKG_VERSION = (() => {
   }
 })();
 
+function isDebugTimingEnabled() {
+  return process.env.NANOVEC_DEBUG_TIMING === "1" || process.env.NANOVEC_DEBUG === "1";
+}
+
+function logDebugTiming(event, fields) {
+  if (!isDebugTimingEnabled()) return;
+  try {
+    process.stderr.write(`[nanovec-timing] ${JSON.stringify({ event, ...fields })}\n`);
+  } catch {
+    // ignore stderr write errors
+  }
+}
+
 export class CloudClient {
   constructor({
     apiUrl,
@@ -366,12 +379,17 @@ export class CloudClient {
     }
     // Always run fast local stat-cached scan so immediate post-edit tool calls
     // detect file additions, edits, or deletions even within SYNC_DEBOUNCE_MS.
+    const syncStartMs = Date.now();
+    const scanStartMs = Date.now();
     const scanned = scanWorkspace(canon, {
       statCache,
       lazyContent: true,
       retainFreshContent: true,
     });
+    const scanMs = Date.now() - scanStartMs;
+    const fpStartMs = Date.now();
     const curFingerprint = computeManifestFingerprint(scanned.manifest);
+    const fingerprintMs = Date.now() - fpStartMs;
     this.lastScanMeta.set(workspaceId, {
       totalFiles: scanned.files.size,
       skippedSecrets: scanned.skippedSecrets,
@@ -382,6 +400,14 @@ export class CloudClient {
     // Skip the network manifest round-trip ONLY when local files are provably unchanged
     // within the debounce window. Any local edit/add/delete triggers immediate delta re-sync.
     if (!force && prevMeta && prevFingerprint && prevFingerprint === curFingerprint && now - prevTs < SYNC_DEBOUNCE_MS) {
+      logDebugTiming("sync_workspace", {
+        workspace_id: workspaceId,
+        mode: "debounce_skip",
+        files: scanned.files.size,
+        scan_ms: scanMs,
+        fingerprint_ms: fingerprintMs,
+        total_sync_ms: Date.now() - syncStartMs,
+      });
       return {
         skipped_debounce: true,
         sync_mode: "unchanged_local",
@@ -393,6 +419,7 @@ export class CloudClient {
       };
     }
 
+    const manifestStartMs = Date.now();
     const manResp = await this._jsonFetch("/v1/sync/manifest", "POST", {
       workspace_id: scanned.workspaceId,
       scanner_version: SCANNER_VERSION,
@@ -408,6 +435,7 @@ export class CloudClient {
       throw err;
     }
 
+    const manifestMs = Date.now() - manifestStartMs;
     const needUpload = Array.isArray(manResp.data.need_upload) ? manResp.data.need_upload : [];
     const toDelete = Array.isArray(manResp.data.to_delete) ? manResp.data.to_delete : [];
     const wsExists = Boolean(manResp.data.workspace_exists);
@@ -417,6 +445,15 @@ export class CloudClient {
       this.lastSyncedAt.set(scanned.workspaceId, this.nowFn());
       this.lastManifestFingerprints.set(scanned.workspaceId, curFingerprint);
       this.syncedRoots.set(scanned.workspaceId, canon);
+      logDebugTiming("sync_workspace", {
+        workspace_id: scanned.workspaceId,
+        mode: "manifest_up_to_date",
+        files: scanned.files.size,
+        scan_ms: scanMs,
+        fingerprint_ms: fingerprintMs,
+        manifest_ms: manifestMs,
+        total_sync_ms: Date.now() - syncStartMs,
+      });
       return {
         workspace_id: scanned.workspaceId,
         sync_mode: "unchanged",
@@ -452,6 +489,8 @@ export class CloudClient {
     }
 
     const useMultiBatchStaging = batches.length > 1;
+    const readFilesMs = Date.now() - (manifestStartMs + manifestMs);
+    const uploadStartMs = Date.now();
     const syncId = useMultiBatchStaging ? crypto.randomBytes(12).toString("hex") : null;
     for (let i = 0; i < batches.length; i += 1) {
       const isLast = i === batches.length - 1;
@@ -479,9 +518,24 @@ export class CloudClient {
 
     this.failedSyncErrors.delete(scanned.workspaceId);
 
+    const uploadMs = Date.now() - uploadStartMs;
     this.lastSyncedAt.set(scanned.workspaceId, this.nowFn());
     this.lastManifestFingerprints.set(scanned.workspaceId, curFingerprint);
     this.syncedRoots.set(scanned.workspaceId, canon);
+    logDebugTiming("sync_workspace", {
+      workspace_id: scanned.workspaceId,
+      mode: lastUploadResp?.sync_mode || "incremental",
+      files: scanned.files.size,
+      uploaded_files: needUpload.length,
+      deleted_files: toDelete.length,
+      batches: batches.length,
+      scan_ms: scanMs,
+      fingerprint_ms: fingerprintMs,
+      manifest_ms: manifestMs,
+      read_files_ms: readFilesMs,
+      upload_ms: uploadMs,
+      total_sync_ms: Date.now() - syncStartMs,
+    });
     return {
       workspace_id: scanned.workspaceId,
       sync_mode: lastUploadResp?.sync_mode || "incremental",
@@ -497,9 +551,13 @@ export class CloudClient {
   }
 
   async callTool(rootDir, toolName, args = {}) {
+    const callTotalStartMs = Date.now();
     const syncInfo = await this.syncWorkspace(rootDir, false);
+    const syncMs = Date.now() - callTotalStartMs;
     const workspaceId = syncInfo.workspace_id;
 
+    let retry410 = false;
+    const mcpCallStartMs = Date.now();
     let res = await this._jsonFetch("/v1/mcp/call", "POST", {
       workspace_id: workspaceId,
       tool: toolName,
@@ -508,6 +566,7 @@ export class CloudClient {
 
     // Transparent 410 WORKSPACE_EXPIRED auto-resync + single retry
     if (res.status === 410 && res.data?.error === "WORKSPACE_EXPIRED") {
+      retry410 = true;
       await this.syncWorkspace(rootDir, true);
       res = await this._jsonFetch("/v1/mcp/call", "POST", {
         workspace_id: workspaceId,
@@ -515,6 +574,16 @@ export class CloudClient {
         arguments: args,
       });
     }
+    const mcpCallMs = Date.now() - mcpCallStartMs;
+    logDebugTiming("call_tool", {
+      workspace_id: workspaceId,
+      tool: toolName,
+      sync_ms: syncMs,
+      mcp_call_ms: mcpCallMs,
+      retry_410: retry410,
+      status: res.status,
+      total_ms: Date.now() - callTotalStartMs,
+    });
 
     if (!res.ok) {
       const errCode = res.data?.error ? ` ${res.data.error}` : "";

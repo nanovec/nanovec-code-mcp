@@ -463,13 +463,27 @@ export function formatCodeImpactResult(raw, { metrics = null, targetRoot = "", v
     }
   }
 
-  if (Array.isArray(raw.direct_callers)) {
+  const orderProdFirst = (arr) => {
+    const prod = arr.filter((c) => !isTestOrBenchName(c));
+    const other = arr.filter((c) => isTestOrBenchName(c));
+    return [...prod, ...other];
+  };
+
+  const hasDirectCallers = Array.isArray(raw.direct_callers);
+  const hasIndirectCallers = Array.isArray(raw.indirect_callers);
+  const hasSplitCallers =
+    (hasDirectCallers && raw.direct_callers.length > 0) ||
+    (hasIndirectCallers && raw.indirect_callers.length > 0) ||
+    (hasDirectCallers && hasIndirectCallers);
+
+  if (hasDirectCallers) {
+    const orderedDirect = orderProdFirst(raw.direct_callers);
     if (
       capImpactList(
         out,
         "direct_callers",
         "direct_callers_total",
-        sanitizeMetadataList(raw.direct_callers, metaInjFlag),
+        sanitizeMetadataList(orderedDirect, metaInjFlag),
         maxCallers
       )
     ) {
@@ -480,13 +494,14 @@ export function formatCodeImpactResult(raw, { metrics = null, targetRoot = "", v
       wasTruncated = true;
     }
   }
-  if (Array.isArray(raw.indirect_callers)) {
+  if (hasIndirectCallers) {
+    const orderedIndirect = orderProdFirst(raw.indirect_callers);
     if (
       capImpactList(
         out,
         "indirect_callers",
         "indirect_callers_total",
-        sanitizeMetadataList(raw.indirect_callers, metaInjFlag),
+        sanitizeMetadataList(orderedIndirect, metaInjFlag),
         maxCallers
       )
     ) {
@@ -498,23 +513,29 @@ export function formatCodeImpactResult(raw, { metrics = null, targetRoot = "", v
     }
   }
 
-  if (Array.isArray(raw.callers) && raw.callers.length > 0) {
-    const prodCallers = raw.callers.filter((c) => !isTestOrBenchName(c));
-    const otherCallers = raw.callers.filter((c) => isTestOrBenchName(c));
-    const ordered = [...prodCallers, ...otherCallers];
-    out.callers = sanitizeMetadataList(ordered.slice(0, maxCallers), metaInjFlag);
-    if (ordered.length > maxCallers) {
-      out.callers_total = ordered.length;
-      wasTruncated = true;
+  // Omit legacy callers array when direct_callers / indirect_callers are present to avoid duplicate budget consumption.
+  if (!hasSplitCallers) {
+    if (Array.isArray(raw.callers) && raw.callers.length > 0) {
+      const ordered = orderProdFirst(raw.callers);
+      out.callers = sanitizeMetadataList(ordered.slice(0, maxCallers), metaInjFlag);
+      if (ordered.length > maxCallers) {
+        out.callers_total = ordered.length;
+        wasTruncated = true;
+      }
+    } else if (Array.isArray(raw.callers)) {
+      out.callers = [];
     }
-  } else if (Array.isArray(raw.callers)) {
-    out.callers = [];
   }
+
+  const totalRenderedCallers =
+    (Array.isArray(out.direct_callers) ? out.direct_callers.length : 0) +
+    (Array.isArray(out.indirect_callers) ? out.indirect_callers.length : 0) +
+    (Array.isArray(out.callers) ? out.callers.length : 0);
 
   if (
     !notFound &&
-    Array.isArray(out.callers) &&
-    out.callers.length === 0 &&
+    totalRenderedCallers === 0 &&
+    (hasSplitCallers || Array.isArray(out.callers)) &&
     Number(raw.reference_count || 0) > 0 &&
     (out.affected_files?.length || out.affected_tests?.length || out.reverse_importers?.length)
   ) {
@@ -564,20 +585,21 @@ export function formatCodeImpactResult(raw, { metrics = null, targetRoot = "", v
   attachSharedMetadata(out, raw, metrics, extraWarnings.length > 0 ? extraWarnings : undefined, { defaultUntrusted: true });
 
   // Enforce charBudget (800 default, 4000 verbose) across all impact lists
-  if (wasTruncated) {
+  const applyTruncated = () => {
+    wasTruncated = true;
     out.truncated = true;
-  }
-  const markTruncated = () => {
-    if (!wasTruncated) {
-      wasTruncated = true;
-      out.truncated = true;
+    if (out.completeness === "COMPLETE") {
+      out.completeness = "PARTIAL";
     }
   };
+  if (wasTruncated) {
+    applyTruncated();
+  }
   let serialized = JSON.stringify(out);
   if (serialized.length > charBudget && Array.isArray(out.sample_references)) {
     while (serialized.length > charBudget && out.sample_references.length > 0) {
       out.sample_references.pop();
-      markTruncated();
+      applyTruncated();
       serialized = JSON.stringify(out);
     }
     if (out.sample_references.length === 0) {
@@ -589,21 +611,24 @@ export function formatCodeImpactResult(raw, { metrics = null, targetRoot = "", v
     delete out.callers_note;
     serialized = JSON.stringify(out);
   }
+  // Trim secondary test/file lists first so direct_callers + indirect_callers preserve 6-8+ callers in default budget
   const trimListBudget = [
-    ["indirect_callers", "indirect_callers_total"],
-    ["direct_tests", "direct_tests_total"],
-    ["affected_tests", "affected_tests_total"],
-    ["affected_files", "affected_files_total"],
-    ["reverse_importers", "reverse_importers_total"],
-    ["direct_callers", "direct_callers_total"],
+    ["direct_tests", "direct_tests_total", 1],
+    ["affected_tests", "affected_tests_total", 1],
+    ["affected_files", "affected_files_total", 1],
+    ["reverse_importers", "reverse_importers_total", 1],
+    ["indirect_callers", "indirect_callers_total", 3],
+    ["direct_callers", "direct_callers_total", 3],
+    ["indirect_callers", "indirect_callers_total", 1],
+    ["direct_callers", "direct_callers_total", 1],
   ];
-  for (const [listKey, totalKey] of trimListBudget) {
+  for (const [listKey, totalKey, minKeep] of trimListBudget) {
     if (serialized.length <= charBudget) break;
-    if (!Array.isArray(out[listKey]) || out[listKey].length === 0) continue;
+    if (!Array.isArray(out[listKey]) || out[listKey].length <= minKeep) continue;
     if (!out[totalKey]) out[totalKey] = out[listKey].length;
-    while (serialized.length > charBudget && out[listKey].length > 1) {
+    while (serialized.length > charBudget && out[listKey].length > minKeep) {
       out[listKey].pop();
-      markTruncated();
+      applyTruncated();
       serialized = JSON.stringify(out);
     }
   }
@@ -611,9 +636,12 @@ export function formatCodeImpactResult(raw, { metrics = null, targetRoot = "", v
     out.callers_total = out.callers_total || out.callers.length;
     while (serialized.length > charBudget && out.callers.length > 3) {
       out.callers.pop();
-      markTruncated();
+      applyTruncated();
       serialized = JSON.stringify(out);
     }
+  }
+  if (out.truncated === true && out.completeness === "COMPLETE") {
+    out.completeness = "PARTIAL";
   }
   return out;
 }

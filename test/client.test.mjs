@@ -22,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.27)", () => {
-  assert.equal(PKG_VERSION, "0.9.27");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.28)", () => {
+  assert.equal(PKG_VERSION, "0.9.28");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -1019,7 +1019,8 @@ test("McpSession defaults code_search top_k=3 and formats code_search (<=1200 ch
     const impText = rImp.result.content[0].text;
     assert.ok(impText.length <= 800, `code_impact too large: ${impText.length}`);
     const parsedImp = JSON.parse(impText);
-    assert.equal(parsedImp.completeness, "COMPLETE");
+    assert.equal(parsedImp.completeness, "PARTIAL");
+    assert.equal(parsedImp.truncated, true);
     assert.equal(parsedImp.direct_tests, undefined);
     assert.equal(parsedImp.reverse_importers, undefined);
     assert.ok(parsedImp.callers.length <= 8);
@@ -3075,4 +3076,84 @@ test("code_impact verbose:true relaxes char/item caps while default stays <=800 
       searchOut.security_warnings.some((w) => w.includes("SECURITY WARNING")),
     "expected SECURITY WARNING for injection in missing_terms"
   );
+});
+
+test("v0.9.28 P0: code_impact omits duplicate legacy callers when direct/indirect_callers exist, preserves 6-8+ prod callers in default budget, and sets completeness=PARTIAL on truncation", () => {
+  // Simulate prom-multihop-01 (4 callers) & vite-multihop-01 (6 callers) with duplicate legacy callers + heavy affected_files/tests
+  const viteLike = {
+    target: "stripBomTag",
+    target_kind: "symbol",
+    symbol_found: true,
+    risk_level: "medium",
+    reference_count: 14,
+    direct_callers: [
+      "TestStripBom",
+      "loadAndTransform",
+      "readFileWithBom",
+      "parseHtmlEntry",
+    ],
+    indirect_callers: [
+      "transformRequest",
+      "viteHtmlPlugin",
+      "serveMiddleware",
+      "TestHtmlServe",
+    ],
+    callers: [
+      "TestStripBom",
+      "loadAndTransform",
+      "readFileWithBom",
+      "parseHtmlEntry",
+      "transformRequest",
+      "viteHtmlPlugin",
+      "serveMiddleware",
+      "TestHtmlServe",
+    ],
+    affected_files: [
+      "packages/vite/src/node/utils.ts",
+      "packages/vite/src/node/server/transformRequest.ts",
+      "packages/vite/src/node/plugins/html.ts",
+      "packages/vite/src/node/server/middlewares/htmlFallback.ts",
+      "packages/vite/src/node/optimizer/scan.ts",
+    ],
+    affected_tests: [
+      "packages/vite/src/node/__tests__/utils.spec.ts",
+      "packages/vite/src/node/__tests__/html.spec.ts",
+      "packages/vite/src/node/__tests__/transform.spec.ts",
+      "packages/vite/src/node/__tests__/serve.spec.ts",
+    ],
+    completeness: "COMPLETE",
+  };
+
+  const out = formatCodeImpactResult(viteLike, { verbose: false });
+  assert.ok(JSON.stringify(out).length <= 800, `exceeded 800 chars: ${JSON.stringify(out).length}`);
+  assert.equal(out.callers, undefined, "legacy callers must be omitted when direct/indirect_callers are present");
+  const totalCallers = (out.direct_callers?.length || 0) + (out.indirect_callers?.length || 0);
+  assert.ok(totalCallers >= 6, `expected >= 6 callers in default budget, got ${totalCallers}`);
+  // Prod callers must be ordered before test callers
+  assert.equal(out.direct_callers[0], "loadAndTransform");
+  assert.equal(out.indirect_callers[0], "transformRequest");
+  // When truncated, completeness must be PARTIAL (never COMPLETE)
+  if (out.truncated) {
+    assert.equal(out.completeness, "PARTIAL");
+  }
+
+  // Non-truncated impact keeps completeness === "COMPLETE"
+  const small = formatCodeImpactResult({
+    target: "parseDuration",
+    target_kind: "symbol",
+    symbol_found: true,
+    risk_level: "low",
+    reference_count: 4,
+    direct_callers: ["queryRange", "queryInstant"],
+    indirect_callers: ["registerRoutes", "apiV1Handler"],
+    callers: ["queryRange", "queryInstant", "registerRoutes", "apiV1Handler"],
+    affected_files: ["web/api/v1/api.go"],
+    affected_tests: ["web/api/v1/api_test.go"],
+    completeness: "COMPLETE",
+  });
+  assert.equal(small.callers, undefined);
+  assert.equal(small.direct_callers.length, 2);
+  assert.equal(small.indirect_callers.length, 2);
+  assert.equal(small.truncated, undefined);
+  assert.equal(small.completeness, "COMPLETE");
 });
