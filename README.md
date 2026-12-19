@@ -1,17 +1,21 @@
 # NanoVec MCP (`nanovec-mcp`)
 
-[[https://img.shields.io/npm/v/nanovec-mcp?color=10B981&label=npm]](https://www.npmjs.com/package/nanovec-mcp)
-[[https://img.shields.io/badge/node-%3E%3D18-38BDF8]](https://nodejs.org/)
-[[https://img.shields.io/badge/dependencies-0-10B981]](./package.json)
-[[https://img.shields.io/badge/languages-13-A78BFA]](#why-nanovec)
-[[https://img.shields.io/badge/license-MIT-blue]](./LICENSE)
-[[https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp/badges/score.svg]](https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp)
+<p>
+  <a href="https://www.npmjs.com/package/nanovec-mcp"><img src="https://img.shields.io/npm/v/nanovec-mcp?color=10B981&label=npm" alt="npm version" /></a>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D18-38BDF8" alt="Node.js 18+" /></a>
+  <a href="./package.json"><img src="https://img.shields.io/badge/dependencies-0-10B981" alt="Zero Dependencies" /></a>
+  <a href="#why-nanovec"><img src="https://img.shields.io/badge/languages-13-A78BFA" alt="13 Languages" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
+  <a href="https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp"><img src="https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp/badges/score.svg" alt="Glama MCP Score" /></a>
+</p>
 
 **Cut AI coding input tokens by ~70–75% and stop your session limits from melting.** You typed one sentence — yet your coding agent ran `grep` and read half the repo to answer it. Those files stay in context and get re-sent on every later turn, burning rate limits and diluting accuracy as the session grows.
 
 NanoVec replaces blind search-and-read loops with a single call-graph and concept-search query for **Claude Code, Cursor, OpenAI Codex CLI, OpenCode, and Antigravity**. No Docker, no GPU, and zero npm dependencies — Node.js 18+ is all you need.
 
-[https://raw.githubusercontent.com/warifudev/nanovec-code-mcp/main/docs/nanovec-benchmark-comparison.png]
+<p>
+  <img src="https://raw.githubusercontent.com/warifudev/nanovec-code-mcp/main/docs/nanovec-benchmark-comparison.png" alt="NanoVec MCP vs Ripgrep 550B & 35B Multi-Turn Benchmark" width="100%" />
+</p>
 
 ## Quick Setup (1 Command — No Signup to Try)
 
