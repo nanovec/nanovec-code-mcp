@@ -30,19 +30,19 @@ Evaluated head-to-head against a standard `rg` + file-read baseline on unseen re
 Run inside your repository:
 
 ```bash
-npx -y nanovec-mcp@stable setup
+npx -y nanovec-mcp@latest setup
 ```
 
 For Antigravity (or install via the bundled [Antigravity Plugin](./antigravity-plugin/README.md)):
 
 ```bash
-npx -y nanovec-mcp@stable setup --client antigravity
+npx -y nanovec-mcp@latest setup --client antigravity
 ```
 
 Want to see exactly what would be synced before connecting? Preview locally with zero network calls:
 
 ```bash
-npx -y nanovec-mcp@stable --dry-run --root .
+npx -y nanovec-mcp@latest --dry-run --root .
 ```
 
 `setup` pins the installed version in your project MCP config (pass `--floating` if you prefer `@latest`) and appends concise AI usage rules (`AGENTS.md` / `CLAUDE.md`) without touching your existing servers. API keys are stored outside your repo in `~/.nanovec/credentials.json` (`0600`) — never in git-tracked project files.
