@@ -1,29 +1,17 @@
 # NanoVec MCP (`nanovec-mcp`)
 
+[[https://img.shields.io/npm/v/nanovec-mcp?color=10B981&label=npm]](https://www.npmjs.com/package/nanovec-mcp)
+[[https://img.shields.io/badge/node-%3E%3D18-38BDF8]](https://nodejs.org/)
+[[https://img.shields.io/badge/dependencies-0-10B981]](./package.json)
+[[https://img.shields.io/badge/languages-13-A78BFA]](#why-nanovec)
+[[https://img.shields.io/badge/license-MIT-blue]](./LICENSE)
 [[https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp/badges/score.svg]](https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp)
 
 **Cut AI coding input tokens by ~70–75% and stop your session limits from melting.** You typed one sentence — yet your coding agent ran `grep` and read half the repo to answer it. Those files stay in context and get re-sent on every later turn, burning rate limits and diluting accuracy as the session grows.
 
 NanoVec replaces blind search-and-read loops with a single call-graph and concept-search query for **Claude Code, Cursor, OpenAI Codex CLI, OpenCode, and Antigravity**. No Docker, no GPU, and zero npm dependencies — Node.js 18+ is all you need.
 
-## Benchmark Results (Multi-Turn Agent Runs)
-
-Evaluated head-to-head against a standard `rg` + file-read baseline on unseen real-world OSS repositories (`celery`, `prometheus`, `vite` — 6 smoke tasks covering safe deletion, negative lexical checks, generic symbol disambiguation, multi-hop tracing, refactoring, and dynamic dispatch):
-
-| Model & Budget | Total Input Tokens | Median Input Tokens | Zero-Miss Accuracy (5 scorable) | Lines Read | Total Wall Time |
-| --- | --- | --- | --- | --- | --- |
-| **550B MoE** (`Nemotron-3-Ultra`, 25 turns) | **-74.1%** (4.77M → 1.24M) | **-75.7%** (752K → 182K) | **20% → 80%** (**4.0×**) | **-99.8%** (17,644 → 42) | **-35.5%** (623s → 402s) |
-| **35B Local MoE** (`Qwen4 35B-A3B Q5`, 15 turns) | **-69.4%** (2.24M → 685K) | **-90.0%** (339K → 34K) | **40% → 80%** (**2.0×**) | — | **-35.8%** (median **-58.2%**) |
-
-- On the 550B run, NanoVec reduced input tokens on **6/6 tasks** (up to **-99.2%** on `celery-safedel-01` and **-97.9%** on `vite-neg-lex-01`).
-- Honest caveats: both arms scored 0% on `celery-neg-dyn-01` (dynamic runtime dispatch) and failed `git apply` on `celery-refactor-01`; actual savings vary by repository and task.
-- Read the full methodology and per-task breakdown: [Dev.to Benchmark Write-up (EN)](https://dev.to/nanovecdev/90-fewer-tokens-2x-accuracy-benchmarking-a-zero-disk-call-graph-mcp-against-ripgrep-on-50a2) | [Zenn ベンチマーク解説 (JP)](https://zenn.dev/warifu_dev/articles/1e7748eeaea487) | [Single-Call Payload Benchmark (`gin` / `reqwest` / `hono`)](./docs/PUBLIC_OSS_BENCHMARK.md)
-
-## Why NanoVec
-
-1. **Your limits last longer** — Lean 4-tool default profile (**`~724 tok`** / `2,898 chars` schema in `v0.9.29`) cuts multi-turn input tokens by **~69–74% total** (**-75.7% to -90.0% median**) compared to `rg` + file-read exploration.
-2. **Find the right code in 1 call** — Search English codebases in **English, Japanese, Chinese, Korean, Spanish, French, German, and more**, and jump straight to the matching functions.
-3. **Static call graphs & pre-edit impact across 13 languages** — One call lists callers, callees, references, and affected test files across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
+[https://raw.githubusercontent.com/warifudev/nanovec-code-mcp/main/docs/nanovec-benchmark-comparison.png]
 
 ## Quick Setup (1 Command — No Signup to Try)
 
@@ -45,13 +33,32 @@ Want to see exactly what would be synced before connecting? Preview locally with
 npx -y nanovec-mcp@latest --dry-run --root .
 ```
 
-`setup` pins the installed version in your project MCP config (pass `--floating` if you prefer `@latest`) and appends concise AI usage rules (`AGENTS.md` / `CLAUDE.md`) without touching your existing servers. API keys are stored outside your repo in `~/.nanovec/credentials.json` (`0600`) — never in git-tracked project files.
+`setup` pins the installed version in your project MCP config by default (pass `--floating` to track `@latest` automatically) and appends concise AI usage rules (`AGENTS.md` / `CLAUDE.md`) without touching your existing servers. API keys are stored outside your repo in `~/.nanovec/credentials.json` (`0600`) — never in git-tracked project files.
 
 Check your saved tokens and remaining quota anytime, including in keyless guest mode:
 
 ```bash
-npx -y nanovec-mcp@stable stats
+npx -y nanovec-mcp@latest stats
 ```
+
+## Benchmark Results (Multi-Turn Agent Runs)
+
+Evaluated head-to-head against a standard `rg` + file-read baseline on unseen real-world OSS repositories (`celery`, `prometheus`, `vite` — 6 smoke tasks covering safe deletion, negative lexical checks, generic symbol disambiguation, multi-hop tracing, refactoring, and dynamic dispatch):
+
+| Model & Budget | Total Input Tokens | Median Input Tokens | Zero-Miss Accuracy (5 scorable) | Lines Read | Total Wall Time |
+| --- | --- | --- | --- | --- | --- |
+| **550B MoE** (`Nemotron-3-Ultra`, 25 turns) | **-74.1%** (4.77M → 1.24M) | **-75.7%** (752K → 182K) | **20% → 80%** (**4.0×**) | **-99.8%** (17,644 → 42) | **-35.5%** (623s → 402s) |
+| **35B Local MoE** (`Qwen4 35B-A3B Q5`, 15 turns) | **-69.4%** (2.24M → 685K) | **-90.0%** (339K → 34K) | **40% → 80%** (**2.0×**) | — | **-35.8%** (median **-58.2%**) |
+
+- On the 550B run, NanoVec reduced input tokens on **6/6 tasks** (up to **-99.2%** on `celery-safedel-01` and **-97.9%** on `vite-neg-lex-01`).
+- Honest caveats: both arms scored 0% on `celery-neg-dyn-01` (dynamic runtime dispatch) and failed `git apply` on `celery-refactor-01`; actual savings vary by repository and task.
+- Read the full methodology and per-task breakdown: [Dev.to Benchmark Write-up (EN)](https://dev.to/nanovecdev/90-fewer-tokens-2x-accuracy-benchmarking-a-zero-disk-call-graph-mcp-against-ripgrep-on-50a2) | [Zenn ベンチマーク解説 (JP)](https://zenn.dev/warifu_dev/articles/1e7748eeaea487) | [Single-Call Payload Benchmark (`gin` / `reqwest` / `hono`)](./docs/PUBLIC_OSS_BENCHMARK.md)
+
+## Why NanoVec
+
+1. **Your limits last longer** — Lean 4-tool default profile (**`~724 tok`** / `2,898 chars` schema in `v0.9.29`) cuts multi-turn input tokens by **~69–74% total** (**-75.7% to -90.0% median**) compared to `rg` + file-read exploration.
+2. **Find the right code in 1 call** — Search English codebases in **English, Japanese, Chinese, Korean, Spanish, French, German, and more**, and jump straight to the matching functions.
+3. **Static call graphs & pre-edit impact across 13 languages** — One call lists callers, callees, references, and affected test files across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
 
 ## Pricing
 
@@ -64,14 +71,14 @@ npx -y nanovec-mcp@stable stats
 Get a free key at https://nanovec.dev/#pricing and save it outside git, without leaving it in your shell history:
 
 ```bash
-printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@stable setup --key-stdin
+printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@latest setup --key-stdin
 ```
 
 ## How It Works
 
 - **Default profile (`--profile core`, 4 tools, `~724 tok` schema)** — `code_search(query, top_k=3, path_prefix, lang, kind)`, `code_impact(target, path, receiver, max_hops, verbose)`, `call_graph(symbol, direction, depth, lang, path, max_results, max_chars)`, and local `code_read_range(path, start_line, end_line, force_full)` (with `--root auto`, `root` is also exposed). `code_search` returns ranked locations and a focused top-1 snippet by default, while `grep` remains preferred for simple 1-word literal lookups.
 - **Full profile (`--profile full`, 16 tools)** — Adds `code_symbol`, `code_grep`, `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check`, `code_idioms`, `project_memory`, and `workspace_sync`.
-- **Versioning** — `nanovec-mcp` (CLI/npm client package, install with `npx -y nanovec-mcp@stable`) and the cloud analysis engine (`NanoVec Engine`, reported via `/v1/health`) follow independent semantic versions.
+- **Versioning** — `nanovec-mcp` (CLI/npm client package, install with `npx -y nanovec-mcp@latest`) and the cloud analysis engine (`NanoVec Engine`, reported via `/v1/health`) follow independent semantic versions.
 - **Local where it counts** — `code_read_range` and `code_check` run 100% locally and use zero cloud quota.
 
 ## Security & Privacy
@@ -94,7 +101,7 @@ If you prefer to configure your client yourself instead of running `setup`:
   "mcpServers": {
     "nanovec-code": {
       "command": "npx",
-      "args": ["-y", "nanovec-mcp@stable", "--root", "."]
+      "args": ["-y", "nanovec-mcp@latest", "--root", "."]
     }
   }
 }
@@ -105,7 +112,7 @@ If you prefer to configure your client yourself instead of running `setup`:
 ```toml
 [mcp_servers.nanovec-code]
 command = "npx"
-args = ["-y", "nanovec-mcp@stable", "--root", "."]
+args = ["-y", "nanovec-mcp@latest", "--root", "."]
 ```
 
 **OpenCode (`opencode.json`)**
@@ -116,7 +123,7 @@ args = ["-y", "nanovec-mcp@stable", "--root", "."]
   "mcp": {
     "nanovec-code": {
       "type": "local",
-      "command": ["npx", "-y", "nanovec-mcp@stable", "--root", "."],
+      "command": ["npx", "-y", "nanovec-mcp@latest", "--root", "."],
       "enabled": true
     }
   }
@@ -126,13 +133,13 @@ args = ["-y", "nanovec-mcp@stable", "--root", "."]
 **Claude Code CLI**
 
 ```bash
-claude mcp add nanovec-code -- npx -y nanovec-mcp@stable --root .
+claude mcp add nanovec-code -- npx -y nanovec-mcp@latest --root .
 ```
 
 After manual configuration, add the agent rules once so your AI actively uses NanoVec:
 
 ```bash
-npx -y nanovec-mcp@stable init-rules
+npx -y nanovec-mcp@latest init-rules
 ```
 
 ## Glama MCP Server Listing
@@ -146,7 +153,7 @@ Visit the [NanoVec MCP listing on Glama](https://glama.ai/mcp/servers/warifudev/
 ## 日本語サマリー
 
 - **特長**: Claude Code / Cursor / Codex / OpenCode / Antigravity の入力トークン消費を抑え、上限を長持ちさせるゼロディスク Call-Graph MCP です。実戦マルチターン検証（`celery` / `prometheus` / `vite`）では、`rg` + ファイル読み込み方式に対し **550Bモデルで入力トークン -74.1%（中央値 -75.7%）・Zero-Miss 精度 20% → 80%（4.0倍）**、**35Bローカルモデルで入力トークン -69.4%（中央値 -90.0%）・精度 40% → 80%（2.0倍）** を記録しました（詳細：[Zenn 記事](https://zenn.dev/warifu_dev/articles/1e7748eeaea487)）。Docker / GPU 不要、依存ゼロ、4ツール標準構成（`~724 tok`）で13言語に対応します。
-- **登録不要・1コマンドで月100回お試し**: リポジトリで `npx -y nanovec-mcp@stable setup` を実行するだけで、MCP設定とAI向けルール追記が完了します（Antigravityは `--client antigravity` または同梱の [Antigravity Plugin](./antigravity-plugin/README.md) に対応）。
+- **登録不要・1コマンドで月100回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を実行するだけで、MCP設定とAI向けルール追記が完了します（Antigravityは `--client antigravity` または同梱の [Antigravity Plugin](./antigravity-plugin/README.md) に対応）。
 - **料金**: Guest 100回/月（登録不要・10 MB）/ Free 1,000回/月（GitHub・Google認証、クレカ不要・10 MB）/ Pro 10,000回/月 $9/月（50 MB）。
 - **安心のローカル防御 & No Human Access**: `.env` や秘密鍵、トークン類は送信前にローカルでファイル単位で遮断され、`--dry-run` で送信対象を事前確認できます。ソースはサーバーのディスクやログに一切保存されず、運営者も閲覧不可（No Human Access）。メモリ上の索引は60分の無操作または `nanovec-mcp purge` で即時消去されます。
 - **ライセンス**: MIT License ([LICENSE](./LICENSE))
