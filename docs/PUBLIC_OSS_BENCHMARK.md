@@ -1,7 +1,7 @@
 # Public OSS Fair Benchmark Report — NanoVec Cloud (`v0.9.1`)
 
 > Measured on **2026-12-02T13:48:19.713Z** across **3 unseen public OSS repositories** (781 scanned text files total) comparing a realistic baseline (**`git grep` + bounded ±20-line range reads**, *not* full-file dumps) against **NanoVec Cloud (`--profile core`, 4 tools)**.
-> Note: While this reproducible benchmark focuses on Go, Rust, and TypeScript, NanoVec Cloud supports **13 programming languages** (`Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, `Swift`) and **multilingual natural-language queries** (`EN`, `JA`, `ZH`, `KO`, and European languages).
+> Note: While this reproducible single-call benchmark focuses on Go, Rust, and TypeScript, NanoVec Cloud supports **14 programming languages** (`Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)` — Rust-compatible AST sanitization for symbol extraction & cross-file call graphs, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, `Swift`) and **multilingual natural-language queries** (`EN`, `JA`, `ZH`, `KO`, and European languages). See Section 9 for the latest 5 statically typed languages multi-turn benchmark (including Rattle `.rt`).
 
 ## 1. Methodology & Honesty Rules
 
@@ -95,3 +95,17 @@ For clarity on the summary metrics displayed on `https://nanovec.dev`:
 3. **Multi-Repo Holdout Search Accuracy (54 queries, 3 public OSS repos)**:
    - Re-verified on `v0.9.16` (`2026-12-13`, `ablation_eval`) across `gin`, `reqwest`, and `hono` (`18` EN identifier, `18` EN conceptual, `18` JA conceptual; top-1 match against `1–3` curated target files per query): **85.2% Hit@1 (`46/54`, rounded `85%`) / 92.6% Hit@3 (`50/54`) / 94.4% Hit@5 (`51/54`, rounded `94%`), MRR@5 `0.886`** vs. **52% (`28/54`) lexical baseline** (`vsBM25 Top-1 20W/2L, p = 0.0001`; `Top-3 19W/0L, p < 0.0001`).
    - Category breakdown (`6_full_ppr`): `en_ident` **18/18 (100%)**, `en_concept` **14/18 (77.8%)**, `ja_concept` **14/18 (77.8%)**; per-repo: `gin` **16/18 (88.9%)**, `reqwest` **15/18 (83.3%)**, `hono` **15/18 (83.3%)**. *(Earlier `v0.9.1` / `2026-12-03` measurements on the same 54-query suite were `40/54 = 74% Hit@1`, `50/54 = 93% Hit@5`, `MRR@5 0.806` prior to ranking improvements.)* Single-file pure-conceptual Hit@1 varies with repository layout, symbol naming, and query phrasing.
+
+## 9. Five Statically Typed Languages Multi-Turn Benchmark (`nanovec_hybrid` 4-Tool vs `ripgrep 16.0.0`)
+
+Measured with local LLM **`Qwen4-35B-A3B-UD-Q5_K_XL`** comparing 4-tool **`nanovec_hybrid`** (`--profile core`: `code_search`, `call_graph`, `code_impact`, `code_read_range`) against native **`ripgrep 16.0.0`** across 5 statically typed languages (including **Rattle `.rt`** via Rust-compatible AST sanitization for symbol extraction and cross-file call graphs):
+
+| Language & Repository | Tasks | Input Tokens | Cost | Lines Read (Median) | Wall Time | Accuracy / Hallucinations |
+| :--- | ---: | :--- | :--- | :--- | :--- | :--- |
+| **TypeScript** (`vitejs/vite`) | 13 | **-29.6%** | — | — | — | — |
+| **Rust** (`BurntSushi/ripgrep`) | 8 | **-22.2%** (median **-39.2%**) | **-22.5%** | **-54.6%** (295 → 134) | **-18.5%** | — |
+| **C#** (`serilog/serilog`) | 8 | **-18.4%** | **-23.6%** | **-25.6%** (125 → 93) | — | Mean F1 **+12.5pt** (70.8% → 83.3%), Hallucinations **-57%** (7 → 3) |
+| **Go** (`prometheus/prometheus`) | 13 | **-15.0%** | — | — | — | — |
+| **Rattle** (`anthropics/rattle/compiler`) | 8 | Median **-23.6%** (29,415 → 22,479)\* | **-6.5%** ($0.6756 → $0.6314) | **-55.5%** (220 → 98) | **-16.2%** (218.26s → 182.91s) | Mean F1 **100.0%** / Zero-Miss **100.0%** / Hallucinations **0** |
+
+\* **Honest Rattle outlier disclosure**: Across all 8 tasks combined, total Input Tokens was **+3.1%** due to 1 outlier task in which the agent did not invoke NanoVec. Excluding that 1 unused-NanoVec outlier, the remaining 7 tasks totaled **-19.3%** Input Tokens and **-25.8%** Cost.

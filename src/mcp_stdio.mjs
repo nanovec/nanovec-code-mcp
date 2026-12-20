@@ -115,7 +115,7 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
     },
     {
       name: "code_search",
-      description: "Start here before grep/find for concept, cross-cutting, or multilingual code exploration. Fast multilingual (EN/JA/ZH/KO & more) codebase search across 13 programming languages returning symbol locations, top-1 match snippet, and line ranges (default top_k: 3).",
+      description: "Start here before grep/find for concept, cross-cutting, or multilingual code exploration. Fast multilingual (EN/JA/ZH/KO & more) codebase search across 14 programming languages returning symbol locations, top-1 match snippet, and line ranges (default top_k: 3).",
       inputSchema: {
         type: "object",
         required: ["query"],
@@ -209,7 +209,12 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
         required: ["symbol"],
         properties: {
           symbol: { type: "string" },
-          direction: { type: "string", default: "both" },
+          direction: {
+            type: "string",
+            enum: ["callers", "callees", "both"],
+            default: "both",
+            description: "Graph direction: callers, callees, or both",
+          },
           depth: { type: "integer", default: 1 },
           lang: { type: "string" },
           path: { type: "string" },
@@ -354,7 +359,7 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
     }
     return {
       name: "code_search",
-      description: "Start here before grep/find for concept, cross-cutting, or multilingual code exploration. Multilingual codebase search across 13 languages returning symbol locations and top-1 snippet (default top_k: 3).",
+      description: "Start here before grep/find for concept, cross-cutting, or multilingual code exploration. Multilingual codebase search across 14 languages returning symbol locations and top-1 snippet (default top_k: 3).",
       inputSchema: {
         type: "object",
         required: ["query"],

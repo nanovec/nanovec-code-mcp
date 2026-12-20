@@ -10,7 +10,7 @@ turns on grep loops and whole-file reads.
   Korean, or European languages and jump straight to the matching symbol in
   an English codebase.
 - **See edit impact before changing code** — callers, references, and
-  affected test files across 13 programming languages.
+  affected test files across 14 programming languages (including Rattle `.rt`).
 - **Stop dead-end searches** — when a feature does not exist in the repo,
   NanoVec says so with calibrated confidence instead of returning misleading
   near-matches.

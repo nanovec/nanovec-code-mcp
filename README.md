@@ -4,7 +4,7 @@
   <a href="https://www.npmjs.com/package/nanovec-mcp"><img src="https://img.shields.io/npm/v/nanovec-mcp?color=10B981&label=npm" alt="npm version" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D18-38BDF8" alt="Node.js 18+" /></a>
   <a href="./package.json"><img src="https://img.shields.io/badge/dependencies-0-10B981" alt="Zero Dependencies" /></a>
-  <a href="#why-nanovec"><img src="https://img.shields.io/badge/languages-13-A78BFA" alt="13 Languages" /></a>
+  <a href="#why-nanovec"><img src="https://img.shields.io/badge/languages-14-A78BFA" alt="14 Languages" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
   <a href="https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp"><img src="https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp/badges/score.svg" alt="Glama MCP Score" /></a>
 </p>
@@ -56,13 +56,27 @@ Evaluated head-to-head against a standard `rg` + file-read baseline on unseen re
 
 - On the 550B run, NanoVec reduced input tokens on **6/6 tasks** (up to **-99.2%** on `celery-safedel-01` and **-97.9%** on `vite-neg-lex-01`).
 - Honest caveats: both arms scored 0% on `celery-neg-dyn-01` (dynamic runtime dispatch) and failed `git apply` on `celery-refactor-01`; actual savings vary by repository and task.
-- Read the full methodology and per-task breakdown: [Dev.to Benchmark Write-up (EN)](https://dev.to/nanovecdev/90-fewer-tokens-2x-accuracy-benchmarking-a-zero-disk-call-graph-mcp-against-ripgrep-on-50a2) | [Zenn ベンチマーク解説 (JP)](https://zenn.dev/warifu_dev/articles/1e7748eeaea487) | [Single-Call Payload Benchmark (`gin` / `reqwest` / `hono`)](./docs/PUBLIC_OSS_BENCHMARK.md)
+- Read the full methodology and per-task breakdown: [Dev.to Benchmark Write-up (EN)](https://dev.to/nanovecdev/90-fewer-tokens-2x-accuracy-benchmarking-a-zero-disk-call-graph-mcp-against-ripgrep-on-50a2) | [Zenn ベンチマーク解説 (JP)](https://zenn.dev/warifu_dev/articles/1e7748eeaea487) | [Single-Call Payload & 5-Language Benchmark](./docs/PUBLIC_OSS_BENCHMARK.md)
+
+### 5 Statically Typed Languages Benchmark (`nanovec_hybrid` 4-tool vs `ripgrep 16.0.0`)
+
+Measured with local LLM `Qwen4-35B-A3B-UD-Q5_K_XL` (honest real-world runs comparing 4-tool `nanovec_hybrid` against native `ripgrep 16.0.0`):
+
+| Language & Repository | Tasks | Input Tokens | Cost / Wall Time | Lines Read (Median) | Accuracy / Hallucinations |
+| :--- | ---: | :--- | :--- | :--- | :--- |
+| **TypeScript** (`vitejs/vite`) | 13 | **-29.6%** | — | — | — |
+| **Rust** (`BurntSushi/ripgrep`) | 8 | **-22.2%** (median **-39.2%**) | Cost **-22.5%** / Time **-18.5%** | **-54.6%** (295 → 134) | — |
+| **C#** (`serilog/serilog`) | 8 | **-18.4%** | Cost **-23.6%** | **-25.6%** (125 → 93) | Mean F1 **+12.5pt** (70.8% → 83.3%) / Hallucinations **-57%** (7 → 3) |
+| **Go** (`prometheus/prometheus`) | 13 | **-15.0%** | — | — | — |
+| **Rattle** (`anthropics/rattle/compiler`) | 8 | Median **-23.6%** (29,415 → 22,479)\* | Cost **-6.5%** ($0.6756 → $0.6314) / Time **-16.2%** (218.26s → 182.91s) | **-55.5%** (220 → 98) | Mean F1 **100.0%** / Zero-Miss **100.0%** / Hallucinations **0** |
+
+\* **Rattle honest note**: Across all 8 tasks combined, total Input Tokens was **+3.1%** due to 1 outlier task where the agent did not invoke NanoVec; across the remaining 7 tasks, total Input Tokens changed by **-19.3%** and Cost by **-25.8%**.
 
 ## Why NanoVec
 
-1. **Your limits last longer** — Lean 4-tool default profile (**`~724 tok`** / `2,898 chars` schema in `v0.9.29`) cuts multi-turn input tokens by **~69–74% total** (**-75.7% to -90.0% median**) compared to `rg` + file-read exploration.
+1. **Your limits last longer** — Lean 4-tool default profile (**`~702 tok`** / `2,806 chars` schema in `v0.9.30`) cuts multi-turn input tokens by **~69–74% total** (**-75.7% to -90.0% median**) compared to `rg` + file-read exploration.
 2. **Find the right code in 1 call** — Search English codebases in **English, Japanese, Chinese, Korean, Spanish, French, German, and more**, and jump straight to the matching functions.
-3. **Static call graphs & pre-edit impact across 13 languages** — One call lists callers, callees, references, and affected test files across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
+3. **Static call graphs & pre-edit impact across 14 languages** — One call lists callers, callees, references, and affected test files across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)` (Rust-compatible AST sanitization for symbol extraction & cross-file call graphs), `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
 
 ## Pricing
 
@@ -80,7 +94,7 @@ printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@latest setup --key-std
 
 ## How It Works
 
-- **Default profile (`--profile core`, 4 tools, `~724 tok` schema)** — `code_search(query, top_k=3, path_prefix, lang, kind)`, `code_impact(target, path, receiver, max_hops, verbose)`, `call_graph(symbol, direction, depth, lang, path, max_results, max_chars)`, and local `code_read_range(path, start_line, end_line, force_full)` (with `--root auto`, `root` is also exposed). `code_search` returns ranked locations and a focused top-1 snippet by default, while `grep` remains preferred for simple 1-word literal lookups.
+- **Default profile (`--profile core`, 4 tools, `~702 tok` schema)** — `code_search(query, top_k=3, path_prefix, lang, kind)`, `code_impact(target, path, receiver, max_hops, verbose)`, `call_graph(symbol, direction, depth, lang, path, max_results, max_chars)`, and local `code_read_range(path, start_line, end_line, force_full)` (with `--root auto`, `root` is also exposed). `code_search` returns ranked locations and a focused top-1 snippet by default, while `grep` remains preferred for simple 1-word literal lookups.
 - **Full profile (`--profile full`, 16 tools)** — Adds `code_symbol`, `code_grep`, `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check`, `code_idioms`, `project_memory`, and `workspace_sync`.
 - **Versioning** — `nanovec-mcp` (CLI/npm client package, install with `npx -y nanovec-mcp@latest`) and the cloud analysis engine (`NanoVec Engine`, reported via `/v1/health`) follow independent semantic versions.
 - **Local where it counts** — `code_read_range` and `code_check` run 100% locally and use zero cloud quota.
@@ -156,7 +170,7 @@ Visit the [NanoVec MCP listing on Glama](https://glama.ai/mcp/servers/warifudev/
 
 ## 日本語サマリー
 
-- **特長**: Claude Code / Cursor / Codex / OpenCode / Antigravity の入力トークン消費を抑え、上限を長持ちさせるゼロディスク Call-Graph MCP です。実戦マルチターン検証（`celery` / `prometheus` / `vite`）では、`rg` + ファイル読み込み方式に対し **550Bモデルで入力トークン -74.1%（中央値 -75.7%）・Zero-Miss 精度 20% → 80%（4.0倍）**、**35Bローカルモデルで入力トークン -69.4%（中央値 -90.0%）・精度 40% → 80%（2.0倍）** を記録しました（詳細：[Zenn 記事](https://zenn.dev/warifu_dev/articles/1e7748eeaea487)）。Docker / GPU 不要、依存ゼロ、4ツール標準構成（`~724 tok`）で13言語に対応します。
+- **特長**: Claude Code / Cursor / Codex / OpenCode / Antigravity の入力トークン消費を抑え、上限を長持ちさせるゼロディスク Call-Graph MCP です。実戦マルチターン検証（`celery` / `prometheus` / `vite`）では、`rg` + ファイル読み込み方式に対し **550Bモデルで入力トークン -74.1%（中央値 -75.7%）・Zero-Miss 精度 20% → 80%（4.0倍）**、**35Bローカルモデルで入力トークン -69.4%（中央値 -90.0%）・精度 40% → 80%（2.0倍）** を記録しました（詳細：[Zenn 記事](https://zenn.dev/warifu_dev/articles/1e7748eeaea487)）。最新の静的型付け 5 言語ベンチマーク（TypeScript / Rust / C# / Go / Rattle）でも `ripgrep 16.0.0` に対し入力トークン・読み込み行数・所要時間を削減しています。Docker / GPU 不要、依存ゼロ、4ツール標準構成（`~702 tok`）で **Rattle (`.rt`) を含む 14 言語**に対応します。
 - **登録不要・1コマンドで月100回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を実行するだけで、MCP設定とAI向けルール追記が完了します（Antigravityは `--client antigravity` または同梱の [Antigravity Plugin](./antigravity-plugin/README.md) に対応）。
 - **料金**: Guest 100回/月（登録不要・10 MB）/ Free 1,000回/月（GitHub・Google認証、クレカ不要・10 MB）/ Pro 10,000回/月 $9/月（50 MB）。
 - **安心のローカル防御 & No Human Access**: `.env` や秘密鍵、トークン類は送信前にローカルでファイル単位で遮断され、`--dry-run` で送信対象を事前確認できます。ソースはサーバーのディスクやログに一切保存されず、運営者も閲覧不可（No Human Access）。メモリ上の索引は60分の無操作または `nanovec-mcp purge` で即時消去されます。

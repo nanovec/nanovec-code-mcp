@@ -1,11 +1,11 @@
 ---
 name: nanovec-code-navigator
-description: Pre-edit impact analysis, call-graph tracing, and multilingual code search (EN/JA/ZH/KO & more) across 13 programming languages (Python, TS/JS, Go, Rust, Java, C#, C/C++, PHP, Ruby, Kotlin, Swift) for AI coding agents using nanovec-mcp (Antigravity, Claude Code, Codex, OpenCode, Cursor). Use before refactoring shared symbols, exploring unfamiliar repositories, or avoiding redundant full-file reads.
+description: Pre-edit impact analysis, call-graph tracing, and multilingual code search (EN/JA/ZH/KO & more) across 14 programming languages (Python, TS/JS, Go, Rust, Rattle, Java, C#, C/C++, PHP, Ruby, Kotlin, Swift) for AI coding agents using nanovec-mcp (Antigravity, Claude Code, Codex, OpenCode, Cursor). Use before refactoring shared symbols, exploring unfamiliar repositories, or avoiding redundant full-file reads.
 ---
 
 # NanoVec Code Navigator Skill
 
-Use this workflow whenever the `nanovec-code` MCP server (`nanovec-mcp`) is connected so your agent traces impact and locates exact symbols across 13 programming languages in 1 fast call instead of burning context reading whole files.
+Use this workflow whenever the `nanovec-code` MCP server (`nanovec-mcp`) is connected so your agent traces impact and locates exact symbols across 14 programming languages in 1 fast call instead of burning context reading whole files.
 
 ## Prerequisites
 

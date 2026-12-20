@@ -32,7 +32,7 @@ export const MCP_INITIALIZE_INSTRUCTIONS = [
 
 const CURSOR_MDC_FRONTMATTER = [
   "---",
-  "description: Use nanovec-code MCP for pre-edit impact analysis, call graphs, and multilingual code search across 13 programming languages",
+  "description: Use nanovec-code MCP for pre-edit impact analysis, call graphs, and multilingual code search across 14 programming languages",
   "alwaysApply: true",
   "---",
   "",

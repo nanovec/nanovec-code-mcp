@@ -22,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.29)", () => {
-  assert.equal(PKG_VERSION, "0.9.29");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.30)", () => {
+  assert.equal(PKG_VERSION, "0.9.30");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -81,6 +81,9 @@ test("core tool schemas are slimmed while full retains adaptive_cutoff, and call
   assert.equal(cs.inputSchema.properties.adaptive_cutoff, undefined);
   assert.ok(csFull.inputSchema.properties.adaptive_cutoff);
   assert.equal(cg.inputSchema.properties.depth.default, 1);
+  assert.deepEqual(cg.inputSchema.properties.direction.enum, ["callers", "callees", "both"]);
+  assert.equal(cg.inputSchema.properties.direction.default, "both");
+  assert.ok(typeof cg.inputSchema.properties.direction.description === "string" && cg.inputSchema.properties.direction.description.length > 0);
   assert.ok(cg.inputSchema.properties.max_results);
   assert.ok(cg.inputSchema.properties.max_chars);
   assert.ok(imp.inputSchema.properties.path);
@@ -107,6 +110,37 @@ test("scanner Option B allows clean credentials.go while blocking real secret co
     assert.ok(!scanned.files.has("pkg/leak.go"));
     assert.equal(scanned.blockedProductionFiles.length, 1);
     assert.equal(scanned.blockedProductionFiles[0].path, "pkg/leak.go");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("scanner supports Rattle (.rt) source path allowlist, hardcoded secret detection, and _test.rt classification", () => {
+  assert.equal(isBlockedSecretPath("compiler/credentials.rt"), false);
+  assert.equal(isBlockedSecretPath("compiler/token.rt"), false);
+  assert.equal(isBlockedSecretPath("compiler/parser_test.rt"), false);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nv-rattle-scan-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "compiler"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "compiler/credentials.rt"),
+      "fn verify_token(tok: str) -> bool {\n    return tok.len() > 0;\n}\n"
+    );
+    fs.writeFileSync(
+      path.join(tmp, "compiler/leak.rt"),
+      'const API_SECRET = "x9K2mP7qR4vW8nL3zB6cF1hJ5tY0dA9e";\n'
+    );
+    fs.writeFileSync(
+      path.join(tmp, "compiler/parser_test.rt"),
+      'const API_SECRET = "x9K2mP7qR4vW8nL3zB6cF1hJ5tY0dA9e";\n'
+    );
+    const scanned = scanWorkspace(tmp);
+    assert.ok(scanned.files.has("compiler/credentials.rt"), "clean .rt file should be scanned");
+    assert.ok(!scanned.files.has("compiler/leak.rt"), ".rt file with hardcoded secret should be excluded");
+    assert.ok(!scanned.files.has("compiler/parser_test.rt"), "_test.rt file with secret literal should still be excluded from upload");
+    assert.equal(scanned.blockedProductionFiles.length, 1, "only non-test leak.rt should be flagged as blockedProductionFiles");
+    assert.equal(scanned.blockedProductionFiles[0].path, "compiler/leak.rt");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
