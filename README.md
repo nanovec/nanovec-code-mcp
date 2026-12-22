@@ -9,7 +9,7 @@
   <a href="https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp"><img src="https://glama.ai/mcp/servers/warifudev/nanovec-code-mcp/badges/score.svg" alt="Glama MCP Score" /></a>
 </p>
 
-**Cut AI coding input tokens by ~70–75% and stop your session limits from melting.** You typed one sentence — yet your coding agent ran `grep` and read half the repo to answer it. Those files stay in context and get re-sent on every later turn, burning rate limits and diluting accuracy as the session grows.
+**Cut AI coding input tokens by ~15–30% on everyday multi-file tasks (and up to ~70% on heavy exploration runs) so your session limits last longer.** You typed one sentence — yet your coding agent ran `grep` and read half the repo to answer it. Those files stay in context and get re-sent on every later turn, burning rate limits and diluting accuracy as the session grows.
 
 NanoVec replaces blind search-and-read loops with a single call-graph and concept-search query for **Claude Code, Cursor, OpenAI Codex CLI, OpenCode, and Antigravity**. No Docker, no GPU, and zero npm dependencies — Node.js 18+ is all you need.
 
@@ -37,7 +37,9 @@ Want to see exactly what would be synced before connecting? Preview locally with
 npx -y nanovec-mcp@latest --dry-run --root .
 ```
 
-`setup` pins the installed version in your project MCP config by default (pass `--floating` to track `@latest` automatically) and appends concise AI usage rules (`AGENTS.md` / `CLAUDE.md`) without touching your existing servers. API keys are stored outside your repo in `~/.nanovec/credentials.json` (`0600`) — never in git-tracked project files.
+> **Note**: Any UTF-8 text file not excluded by `.gitignore`, `.nanovecignore`, or the local secret filter (including `.md` notes and config files) is eligible for sync — if your repository contains sensitive documents, exclude them in `.nanovecignore` and verify with `--dry-run` first.
+
+`setup` configures `nanovec-mcp@stable` by default (pass `--pin` to lock the exact version or `--floating` for `@latest`) and appends concise AI usage rules (`AGENTS.md` / `CLAUDE.md`) without touching your existing servers. API keys are stored outside your repo in `~/.nanovec/credentials.json` (`0600`) — never in git-tracked project files.
 
 Check your saved tokens and remaining quota anytime, including in keyless guest mode:
 
@@ -51,8 +53,8 @@ Evaluated head-to-head against a standard `rg` + file-read baseline on unseen re
 
 | Model & Budget | Total Input Tokens | Median Input Tokens | Zero-Miss Accuracy (5 scorable) | Lines Read | Total Wall Time |
 | --- | --- | --- | --- | --- | --- |
-| **550B MoE** (`Nemotron-3-Ultra`, 25 turns) | **-74.1%** (4.77M → 1.24M) | **-75.7%** (752K → 182K) | **20% → 80%** (**4.0×**) | **-99.8%** (17,644 → 42) | **-35.5%** (623s → 402s) |
-| **35B Local MoE** (`Qwen4 35B-A3B Q5`, 15 turns) | **-69.4%** (2.24M → 685K) | **-90.0%** (339K → 34K) | **40% → 80%** (**2.0×**) | — | **-35.8%** (median **-58.2%**) |
+| **550B MoE** (`Nemotron-3-Ultra`, 25 turns) | **-74.1%** (4.77M → 1.24M) | **-75.7%** (752K → 182K) | **20% → 80%** (1/5 → 4/5, **4.0×**) | **-99.8%** (17,644 → 42) | **-35.5%** (623s → 402s) |
+| **35B Local MoE** (`Qwen4 35B-A3B Q5`, 15 turns) | **-69.4%** (2.24M → 685K) | **-90.0%** (339K → 34K) | **40% → 80%** (2/5 → 4/5, **2.0×**) | — | **-35.8%** (median **-58.2%**) |
 
 - On the 550B run, NanoVec reduced input tokens on **6/6 tasks** (up to **-99.2%** on `celery-safedel-01` and **-97.9%** on `vite-neg-lex-01`).
 - Honest caveats: both arms scored 0% on `celery-neg-dyn-01` (dynamic runtime dispatch) and failed `git apply` on `celery-refactor-01`; actual savings vary by repository and task.
@@ -74,7 +76,7 @@ Measured with local LLM `Qwen4-35B-A3B-UD-Q5_K_XL` (honest real-world runs compa
 
 ## Why NanoVec
 
-1. **Your limits last longer** — Lean 4-tool default profile (**`~702 tok`** / `2,806 chars` schema in `v0.9.30`) cuts multi-turn input tokens by **~69–74% total** (**-75.7% to -90.0% median**) compared to `rg` + file-read exploration.
+1. **Your limits last longer** — Lean 4-tool default profile (**`~702 tok`** / `2,806 chars` schema in `v0.9.31`) cuts input tokens by **15–30%** across 5 statically typed languages vs. `ripgrep 16.0.0`, and up to **~69–74% total** (**-75.7% to -90.0% median**) on heavy multi-turn exploration smoke tasks.
 2. **Find the right code in 1 call** — Search English codebases in **English, Japanese, Chinese, Korean, Spanish, French, German, and more**, and jump straight to the matching functions.
 3. **Static call graphs & pre-edit impact across 14 languages** — One call lists callers, callees, references, and affected test files across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)` (Rust-compatible AST sanitization for symbol extraction & cross-file call graphs), `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
 
@@ -170,7 +172,7 @@ Visit the [NanoVec MCP listing on Glama](https://glama.ai/mcp/servers/warifudev/
 
 ## 日本語サマリー
 
-- **特長**: Claude Code / Cursor / Codex / OpenCode / Antigravity の入力トークン消費を抑え、上限を長持ちさせるゼロディスク Call-Graph MCP です。実戦マルチターン検証（`celery` / `prometheus` / `vite`）では、`rg` + ファイル読み込み方式に対し **550Bモデルで入力トークン -74.1%（中央値 -75.7%）・Zero-Miss 精度 20% → 80%（4.0倍）**、**35Bローカルモデルで入力トークン -69.4%（中央値 -90.0%）・精度 40% → 80%（2.0倍）** を記録しました（詳細：[Zenn 記事](https://zenn.dev/warifu_dev/articles/1e7748eeaea487)）。最新の静的型付け 5 言語ベンチマーク（TypeScript / Rust / C# / Go / Rattle）でも `ripgrep 16.0.0` に対し入力トークン・読み込み行数・所要時間を削減しています。Docker / GPU 不要、依存ゼロ、4ツール標準構成（`~702 tok`）で **Rattle (`.rt`) を含む 14 言語**に対応します。
+- **特長**: Claude Code / Cursor / Codex / OpenCode / Antigravity の入力トークン消費を抑え、上限を長持ちさせるゼロディスク Call-Graph MCP です。最新の静的型付け 5 言語ベンチマーク（TypeScript / Rust / C# / Go / Rattle）では `ripgrep 16.0.0` に対し入力トークンを **15〜30% 削減**（大規模探索スモーク 6 タスク検証 `celery` / `prometheus` / `vite` では **550Bモデルで入力トークン -74.1%（中央値 -75.7%）・Zero-Miss 精度 20% → 80%（1/5 → 4/5、4.0倍）**、**35Bローカルモデルで入力トークン -69.4%（中央値 -90.0%）・精度 40% → 80%（2/5 → 4/5、2.0倍）**、詳細：[Zenn 記事](https://zenn.dev/warifu_dev/articles/1e7748eeaea487)）を記録しています。Docker / GPU 不要、依存ゼロ、4ツール標準構成（`~702 tok`）で **Rattle (`.rt`) を含む 14 言語**に対応します。
 - **登録不要・1コマンドで月100回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を実行するだけで、MCP設定とAI向けルール追記が完了します（Antigravityは `--client antigravity` または同梱の [Antigravity Plugin](./antigravity-plugin/README.md) に対応）。
 - **料金**: Guest 100回/月（登録不要・10 MB）/ Free 1,000回/月（GitHub・Google認証、クレカ不要・10 MB）/ Pro 10,000回/月 $9/月（50 MB）。
 - **安心のローカル防御 & No Human Access**: `.env` や秘密鍵、トークン類は送信前にローカルでファイル単位で遮断され、`--dry-run` で送信対象を事前確認できます。ソースはサーバーのディスクやログに一切保存されず、運営者も閲覧不可（No Human Access）。メモリ上の索引は60分の無操作または `nanovec-mcp purge` で即時消去されます。

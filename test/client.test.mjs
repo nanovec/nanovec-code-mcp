@@ -22,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.30)", () => {
-  assert.equal(PKG_VERSION, "0.9.30");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.31)", () => {
+  assert.equal(PKG_VERSION, "0.9.31");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -516,6 +516,85 @@ test("detectSecretContent catches all secret categories and scans 500 TS files r
     assert.equal(scanned.files.size, 500);
     assert.equal(scanned.skippedSecrets, 0);
     assert.ok(dt < 5000, `500-file scan took too long: ${dt}ms`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("detectSecretContent catches NEC IX CLI formats and network CLI secrets inside Markdown while allowing placeholders", () => {
+  // NEC IX 3 formats in .cfg
+  assert.equal(
+    detectSecretContent("authentication password user@isp Zq7mKp2xVn9t\n", "r1.cfg"),
+    "nec_ix_auth_password"
+  );
+  assert.equal(
+    detectSecretContent("ikev2 authentication psk id keyid site1 key char Hd83kLmQ92xz\n", "r1.cfg"),
+    "network_cli_ike_psk"
+  );
+  assert.equal(
+    detectSecretContent("ikev2 authentication psk id keyid site1 key hex 9f8a7b6c5d4e\n", "r1.cfg"),
+    "network_cli_ike_psk"
+  );
+  assert.equal(
+    detectSecretContent("snmp-agent ip community Rt5vBn8qWe3y\n", "r1.cfg"),
+    "network_cli_snmp_community"
+  );
+  assert.equal(
+    detectSecretContent("snmp-agent ipv6 community ro Rt5vBn8qWe3y\n", "r1.cfg"),
+    "network_cli_snmp_community"
+  );
+
+  // Network CLI secrets inside Markdown (.md)
+  assert.equal(
+    detectSecretContent("# Router Notes\n```text\nsnmp-server community SecretComm RO\n```\n", "notes.md"),
+    "network_cli_snmp_community"
+  );
+  assert.equal(
+    detectSecretContent("# ISP Config\nauthentication password user@isp Zq7mKp2xVn9t\n", "notes.md"),
+    "nec_ix_auth_password"
+  );
+
+  // Placeholder & non-secret examples must NOT false-positive
+  assert.equal(
+    detectSecretContent("authentication password user YOUR_PASSWORD\n", "r1.cfg"),
+    null
+  );
+  assert.equal(
+    detectSecretContent(
+      [
+        "# Router Setup Guide",
+        "authentication password user YOUR_PASSWORD",
+        "ikev2 authentication psk id keyid site1 key char YOUR_PSK_EXAMPLE",
+        "snmp-server community public RO",
+        "snmp-agent ip community public",
+      ].join("\n") + "\n",
+      "guide.md"
+    ),
+    null
+  );
+
+  // End-to-end scanWorkspace exclusion for r1.cfg and notes.md
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nv-nec-ix-md-"));
+  try {
+    fs.writeFileSync(
+      path.join(tmp, "r1.cfg"),
+      [
+        "authentication password user@isp Zq7mKp2xVn9t",
+        "ikev2 authentication psk id keyid site1 key char Hd83kLmQ92xz",
+        "snmp-agent ip community Rt5vBn8qWe3y",
+      ].join("\n") + "\n"
+    );
+    fs.writeFileSync(
+      path.join(tmp, "notes.md"),
+      [
+        "# Operations Notes",
+        "snmp-server community SecretComm RO",
+        "authentication password user@isp Zq7mKp2xVn9t",
+      ].join("\n") + "\n"
+    );
+    const scanned = scanWorkspace(tmp);
+    assert.equal(scanned.files.size, 0);
+    assert.equal(scanned.skippedSecrets, 2);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

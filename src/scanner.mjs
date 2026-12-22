@@ -7,7 +7,7 @@ const MAX_FILE_BYTES = 512 * 1024;
 // IMPORTANT: Bump SCANNER_VERSION whenever secret-detection rules, blocked paths,
 // or file-inclusion filters change so stale disk/in-process scan caches are invalidated
 // and previously cached "safe" files are re-scanned under the new rules.
-export const SCANNER_VERSION = 5;
+export const SCANNER_VERSION = 6;
 const SKIP_DIRS = new Set([
   ".git",
   ".hg",
@@ -62,7 +62,7 @@ const FAST_HIGH_CONF_PREFILTER_RE =
   /(?:PRIVATE KEY|PuTTY-User-Key-File-|\b(?:AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|gsk_|xai-|pplx-|sbp_|re_|shp(?:at|ca|pa|ss)_|dop_v1_|sk_|rk_|whsec_|xox[baprs]-|AIza|sk-|npm_|hf_|pypi-|SG\.|AGE-SECRET-KEY-1|eyJ|nv_live_|AccountKey=|service_account)|:\/\/[^/\s:@"'<>`]+:|jdbc:|hooks\.slack(?:-gov)?\.com\/services\/|(?:discord|discordapp)\.com\/api\/(?:v\d+\/)?webhooks\/|\bAuthorization["']?\s*[:=]\s*["'`]?(?:Bearer|Basic|Token)\s+|\b(?:Password|Pwd)\s*=|[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?token|secret|token|password|pwd|key)=)/i;
 
 const FAST_NET_CLI_PREFILTER_RE =
-  /\b(?:password|preshared|pre-shared|community|enable\s+(?:secret|password)|isakmp|radius-server|tacacs-server|wpa-psk|pp\s+auth|authentication-key|key-string|message-digest-key|standby|plaintext-password|encrypted-password|pre-shared-secret|snmp-server|ntp\s+authentication-key|neighbor\s+\S+\s+password|line\s+(?:vty|con|aux))\b/i;
+  /\b(?:password|preshared|pre-shared|psk|ikev2|community|enable\s+(?:secret|password)|isakmp|radius-server|tacacs-server|wpa-psk|pp\s+auth|authentication-key|key-string|message-digest-key|standby|plaintext-password|encrypted-password|pre-shared-secret|snmp-server|snmp-agent|ntp\s+authentication-key|neighbor\s+\S+\s+password|line\s+(?:vty|con|aux))\b/i;
 
 const FAST_ASSIGN_PREFILTER_RE =
   /(?:password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|master[_-]?key|auth[_-]?key|auth[_-]?header|token|pass|pwd)/i;
@@ -136,8 +136,12 @@ const NETWORK_CLI_SECRET_PATTERNS = [
     re: /^\s*(?:set\s+)?(?:[a-z0-9_./-]+\s+){0,4}password\s+(?:plain|cipher|encrypted|md5|sha\d*|0|5|7|8|9)\s+([^\s#;!]{4,})/i,
   },
   {
+    reason: "nec_ix_auth_password",
+    re: /^\s*authentication\s+password\s+\S+\s+([^\s#;!]{4,})/i,
+  },
+  {
     reason: "network_cli_ike_psk",
-    re: /^\s*(?:ipsec\s+)?ike(?:v2)?\s+(?:pre-?shared-?key|preshared-?key|authentication\s+psk)\b.*?\b(?:text|key|encrypted|hex|ascii|plain|cipher)\s+([^\s#;!]{4,})/i,
+    re: /^\s*(?:ipsec\s+)?ike(?:v2)?\s+(?:pre-?shared-?key|preshared-?key|authentication\s+psk)\b.*?\b(?:(?:key\s+)?(?:char|text|encrypted|hex|ascii|plain|cipher)|key(?!\s+(?:char|text|encrypted|hex|ascii|plain|cipher)\b))\s+([^\s#;!]{4,})/i,
   },
   {
     reason: "network_cli_preshared_key",
@@ -145,7 +149,7 @@ const NETWORK_CLI_SECRET_PATTERNS = [
   },
   {
     reason: "network_cli_snmp_community",
-    re: /^\s*(?:set\s+snmp\s+community|snmp-server\s+community)\s+([^\s#;!]{3,})/i,
+    re: /^\s*(?:set\s+snmp\s+community|snmp-server\s+community|snmp-agent\s+(?:ip|ipv6)\s+community)\s+(?:(?:read|write|ro|rw)\s+)?([^\s#;!]{3,})/i,
   },
   {
     reason: "network_cli_snmp_host",
@@ -1094,8 +1098,7 @@ export function detectSecretContent(text, relPath = "") {
     }
   }
 
-  const isDoc = DOC_EXTS.has(ext);
-  const needNetCli = !isDoc && FAST_NET_CLI_PREFILTER_RE.test(text);
+  const needNetCli = FAST_NET_CLI_PREFILTER_RE.test(text);
   const isLocale = isLocaleFilePath(relPath);
   const isCfg = isConfigFileForScan(relPath, ext);
   const isScript = SCRIPT_SECRET_EXTS.has(ext);
