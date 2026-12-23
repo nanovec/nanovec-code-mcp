@@ -398,6 +398,7 @@ export class McpSession {
     this.autoBindOptions = autoBindOptions && typeof autoBindOptions === "object" ? autoBindOptions : {};
     this.pinnedRoots = [];
     this.localDeltasByRoot = new Map();
+    this.indexStateReportedRoots = new Set();
     this.profile = normalizeProfile(profile);
     this.cloud = new CloudClient({ apiUrl, apiKey, profile: this.profile, clientVersion: CLIENT_VERSION });
     this.localDelta = new LocalSessionDelta();
@@ -682,12 +683,23 @@ export class McpSession {
             cleanArgs.top_k = 3;
           }
           const cloudRes = await this.cloud.callTool(cloudRoot, toolName, cleanArgs);
+          const wsState = this.cloud.getWorkspaceLocalState(cloudRoot);
+          const includeIndexState =
+            toolName === "code_search" && (resolved.newlyBound || !this.indexStateReportedRoots.has(cloudRoot));
+          if (toolName === "code_search") {
+            this.indexStateReportedRoots.add(cloudRoot);
+          }
           resultVal = formatMcpToolOutput({
             toolName,
             args: cleanArgs,
             cloudRes,
             targetRoot: cloudRoot,
             verbose: Boolean(cleanArgs?.verbose),
+            localBlindSpots: wsState?.localBlindSpots || null,
+            indexState: wsState
+              ? { root: wsState.root, synced_files: wsState.syncedFiles }
+              : { root: cloudRoot, synced_files: 0 },
+            includeIndexState,
           });
         }
         if (resolved.newlyBound && resultVal && typeof resultVal === "object" && !Array.isArray(resultVal)) {

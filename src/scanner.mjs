@@ -1704,7 +1704,14 @@ const EXCLUDED_MCP_CLIENT_CONFIGS = new Set([
 
 export function scanWorkspace(
   rootDir,
-  { statCache = null, lazyContent = false, crossProcessCache = true, retainFreshContent = false } = {}
+  {
+    statCache = null,
+    lazyContent = false,
+    crossProcessCache = true,
+    retainFreshContent = false,
+    maxWorkspaceFiles = 0,
+    maxWorkspaceBytes = 0,
+  } = {}
 ) {
   const canonRoot = fs.realpathSync(rootDir);
   assertSafeWorkspaceRoot(canonRoot);
@@ -1722,8 +1729,11 @@ export function scanWorkspace(
     binary: 0,
     non_utf8: 0,
     too_large: 0,
+    budget_or_limit: 0,
   };
   const blockedSecretFiles = [];
+  const oversizedFiles = [];
+  const budgetSkippedFiles = [];
   let totalBytes = 0;
 
   try {
@@ -1822,7 +1832,16 @@ export function scanWorkspace(
       if (!st.isFile() || st.size > MAX_FILE_BYTES) {
         if (st.isFile() && st.size > MAX_FILE_BYTES) {
           skippedByReason.too_large += 1;
+          oversizedFiles.push(rel);
         }
+        continue;
+      }
+      if (
+        (maxWorkspaceFiles > 0 && files.size >= maxWorkspaceFiles) ||
+        (maxWorkspaceBytes > 0 && totalBytes + st.size > maxWorkspaceBytes)
+      ) {
+        skippedByReason.budget_or_limit += 1;
+        budgetSkippedFiles.push(rel);
         continue;
       }
 
@@ -2033,6 +2052,13 @@ export function scanWorkspace(
     if (isTestOrFixtureRelPath(rel)) testFixtureCount += 1;
   }
   const testFixtureRatio = files.size > 0 ? testFixtureCount / files.size : 0;
+  const localBlindSpots = {
+    secretFiltered: blockedSecretFiles.map((b) => b.path),
+    oversizedFiles,
+    oversizedCount: skippedByReason.too_large,
+    budgetSkippedFiles,
+    budgetOrLimitSkippedCount: skippedByReason.budget_or_limit,
+  };
   return {
     workspaceId,
     canonRoot,
@@ -2043,6 +2069,9 @@ export function scanWorkspace(
     skippedByReason,
     blockedSecretFiles,
     blockedProductionFiles,
+    oversizedFiles,
+    budgetSkippedFiles,
+    localBlindSpots,
     testFixtureCount,
     testFixtureRatio,
   };

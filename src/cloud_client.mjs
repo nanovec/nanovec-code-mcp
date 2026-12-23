@@ -160,6 +160,7 @@ export class CloudClient {
     this.statCaches = new Map();
     this.failedSyncErrors = new Map();
     this.sessionsByWorkspace = new Map();
+    this.localWorkspaceState = new Map();
   }
 
   _buildSyncError(stage, resp, fileCount) {
@@ -351,6 +352,7 @@ export class CloudClient {
     this.syncedRoots.delete(workspaceId);
     this.statCaches.delete(workspaceId);
     this.failedSyncErrors.delete(workspaceId);
+    this.localWorkspaceState.delete(workspaceId);
     const cacheCleared = clearDiskScanCache(workspaceId);
     return { purged: true, workspace_id: workspaceId, status: r.status, cache_cleared: cacheCleared };
   }
@@ -395,6 +397,11 @@ export class CloudClient {
       skippedSecrets: scanned.skippedSecrets,
       skippedSecretContents: scanned.skippedByReason?.secret_content || 0,
       blockedProdSecretFiles: scanned.blockedProductionFiles?.length || 0,
+    });
+    this.localWorkspaceState.set(workspaceId, {
+      root: canon,
+      syncedFiles: scanned.files.size,
+      localBlindSpots: scanned.localBlindSpots,
     });
 
     // Skip the network manifest round-trip ONLY when local files are provably unchanged
@@ -548,6 +555,17 @@ export class CloudClient {
       overview: lastUploadResp?.overview || null,
       ram_bytes: lastUploadResp?.ram_bytes || 0,
     };
+  }
+
+  getWorkspaceLocalState(rootDir) {
+    if (!rootDir) return null;
+    try {
+      const canon = fs.realpathSync(rootDir);
+      const workspaceId = computeWorkspaceId(canon);
+      return this.localWorkspaceState.get(workspaceId) || null;
+    } catch {
+      return null;
+    }
   }
 
   async callTool(rootDir, toolName, args = {}) {
