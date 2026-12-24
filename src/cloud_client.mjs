@@ -276,15 +276,30 @@ export class CloudClient {
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       let resp;
       let text;
+      const controller = new AbortController();
+      let timeoutId;
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          controller.abort();
+          const timeoutErr = new Error(`request to ${endpoint} timed out after ${this.timeoutMs}ms.`);
+          timeoutErr.name = "TimeoutError";
+          reject(timeoutErr);
+        }, this.timeoutMs);
+        if (typeof timeoutId.unref === "function") timeoutId.unref();
+      });
       try {
-        resp = await fetch(`${this.apiUrl}${endpoint}`, {
+        const fetchPromise = fetch(`${this.apiUrl}${endpoint}`, {
           method,
           headers,
           body: payloadStr,
           redirect: "error",
-          signal: AbortSignal.timeout(this.timeoutMs),
+          signal: controller.signal,
         });
-        text = await resp.text();
+        fetchPromise.catch(() => {});
+        resp = await Promise.race([fetchPromise, timeoutPromise]);
+        const textPromise = resp.text();
+        textPromise.catch(() => {});
+        text = await Promise.race([textPromise, timeoutPromise]);
       } catch (err) {
         const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
         const allowTimeoutRetry = retryOnTimeout && endpoint !== "/v1/mcp/call";
@@ -304,6 +319,8 @@ export class CloudClient {
           throw new Error(`request to ${endpoint} timed out after ${this.timeoutMs}ms.${codeHint}`);
         }
         throw formatFetchError(err, endpoint);
+      } finally {
+        clearTimeout(timeoutId);
       }
 
       let json;
