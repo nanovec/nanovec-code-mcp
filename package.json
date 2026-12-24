@@ -1,17 +1,17 @@
 {
   "name": "nanovec-mcp",
   "mcpName": "io.github.warifudev/nanovec-mcp",
-  "version": "0.9.34",
+  "version": "0.9.35",
   "description": "Zero-dependency MCP client for NanoVec Code Cloud — 14 programming languages (including Rattle .rt), multilingual code search, call graphs, and pre-edit impact analysis (4-tool core, 100 free guest calls/mo)",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/warifudev/nanovec-code-mcp.git"
+    "url": "git+https://github.com/nanovec/nanovec-code-mcp.git"
   },
   "homepage": "https://nanovec.dev",
   "bugs": {
-    "url": "https://github.com/warifudev/nanovec-code-mcp/issues"
+    "url": "https://github.com/nanovec/nanovec-code-mcp/issues"
   },
   "engines": {
     "node": ">=18.0.0"

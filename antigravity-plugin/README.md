@@ -35,7 +35,7 @@ turns on grep loops and whole-file reads.
 - Indexed code lives only in server RAM — 0 B stored on server disk — and is
   wiped after 60 minutes idle.
 - The client is open source with zero npm dependencies:
-  https://github.com/warifudev/nanovec-code-mcp
+  https://github.com/nanovec/nanovec-code-mcp
 
 ## Requirements
 

@@ -450,7 +450,7 @@ if (opts.dryRun) {
         `  Workspace ID   : ${scanned.workspaceId}`,
         `  Would sync     : ${fileList.length} files (${formatBytes(scanned.totalBytes)} pure text)`,
         `  Secrets blocked: ${scanned.skippedSecrets} (path=${scanned.skippedByReason.secret_path}, content=${scanned.skippedByReason.secret_content}, prod_source=${scanned.blockedProductionFiles.length})`,
-        `  Ignored/Skipped: gitignore=${scanned.skippedByReason.gitignore}, nanovecignore=${scanned.skippedByReason.nanovecignore}, binary=${scanned.skippedByReason.binary}, non_utf8=${scanned.skippedByReason.non_utf8}, >512KB=${scanned.skippedByReason.too_large}`,
+        `  Ignored/Skipped: gitignore=${scanned.skippedByReason.gitignore}, nanovecignore=${scanned.skippedByReason.nanovecignore}, default_dirs=${scanned.skippedByReason.skipped_dir}, binary=${scanned.skippedByReason.binary}, non_utf8=${scanned.skippedByReason.non_utf8}, >512KB=${scanned.skippedByReason.too_large}`,
       ].join("\n") + "\n"
     );
     for (const n of notices) {

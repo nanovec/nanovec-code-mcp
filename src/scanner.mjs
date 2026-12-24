@@ -7,7 +7,7 @@ const MAX_FILE_BYTES = 512 * 1024;
 // IMPORTANT: Bump SCANNER_VERSION whenever secret-detection rules, blocked paths,
 // or file-inclusion filters change so stale disk/in-process scan caches are invalidated
 // and previously cached "safe" files are re-scanned under the new rules.
-export const SCANNER_VERSION = 7;
+export const SCANNER_VERSION = 8;
 const SKIP_DIRS = new Set([
   ".git",
   ".hg",
@@ -29,6 +29,7 @@ const SKIP_DIRS = new Set([
   ".turbo",
   "coverage",
 ]);
+const VCS_OR_IDE_SKIP_DIRS = new Set([".git", ".hg", ".svn", ".nanovec", ".vscode", ".idea"]);
 const ALLOWED_DOT_DIRS = new Set([".github", ".gitlab", ".circleci"]);
 const BINARY_EXTS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svgz",
@@ -50,6 +51,7 @@ const CODE_HARDCODED_SECRET_EXTS = new Set([
   ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx",
 ]);
 const C_CPP_EXTS = new Set([".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx"]);
+const SQL_EXTS = new Set([".sql"]);
 const XML_CONFIG_EXTS = new Set([".xml", ".config"]);
 const DOC_EXTS = new Set([".md", ".markdown", ".rst"]);
 const TEXT_NOTE_EXTS = new Set([".txt"]);
@@ -62,10 +64,10 @@ const FAST_HIGH_CONF_PREFILTER_RE =
   /(?:PRIVATE KEY|PuTTY-User-Key-File-|\b(?:AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|gsk_|xai-|pplx-|sbp_|re_|shp(?:at|ca|pa|ss)_|dop_v1_|sk_|rk_|whsec_|xox[baprs]-|AIza|sk-|npm_|hf_|pypi-|SG\.|AGE-SECRET-KEY-1|eyJ|nv_live_|AccountKey=|service_account)|:\/\/[^/\s:@"'<>`]+:|jdbc:|hooks\.slack(?:-gov)?\.com\/services\/|(?:discord|discordapp)\.com\/api\/(?:v\d+\/)?webhooks\/|\bAuthorization["']?\s*[:=]\s*["'`]?(?:Bearer|Basic|Token)\s+|\b(?:Password|Pwd)\s*=|[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?token|secret|token|password|pwd|key)=)/i;
 
 const FAST_NET_CLI_PREFILTER_RE =
-  /\b(?:password|preshared|pre-shared|psk|ikev2|community|enable\s+(?:secret|password)|isakmp|radius-server|tacacs-server|wpa-psk|pp\s+auth|authentication-key|key-string|message-digest-key|standby|plaintext-password|encrypted-password|pre-shared-secret|snmp-server|snmp-agent|ntp\s+authentication-key|neighbor\s+\S+\s+password|line\s+(?:vty|con|aux))\b/i;
+  /\b(?:password|preshared|pre-shared|psk|ikev2|ike\s+policy|radius\s+host|virtual-link|community|enable\s+(?:secret|password)|isakmp|radius-server|tacacs-server|wpa-psk|pp\s+auth|authentication-key|key-string|message-digest-key|standby|plaintext-password|encrypted-password|pre-shared-secret|snmp-server|snmp-agent|ntp\s+authentication-key|neighbor\s+\S+\s+password|line\s+(?:vty|con|aux))\b/i;
 
 const FAST_ASSIGN_PREFILTER_RE =
-  /(?:password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|master[_-]?key|auth[_-]?key|auth[_-]?header|token|pass|pwd)/i;
+  /(?:password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|master[_-]?key|auth[_-]?key|auth[_-]?header|token|pass|pwd|identified\s+by|パスワード|暗証番号)/i;
 
 // All high-confidence patterns use global flag so a placeholder on line 1 can NEVER mask a real key on line 2.
 const HIGH_CONFIDENCE_SECRET_PATTERNS = [
@@ -133,94 +135,106 @@ const HIGH_CONFIDENCE_SECRET_PATTERNS = [
 const NETWORK_CLI_SECRET_PATTERNS = [
   {
     reason: "network_cli_password",
-    re: /^\s*(?:set\s+)?(?:[a-z0-9_./-]+\s+){0,4}password\s+(?:plain|cipher|encrypted|md5|sha\d*|0|5|7|8|9)\s+([^\s#;!]{4,})/i,
+    re: /^\s*(?:set\s+)?(?:[a-z0-9_./-]+\s+){0,4}password\s+(?:plain|cipher|encrypted|md5|sha\d*|0|5|7|8|9)\s+(\S{4,})/i,
   },
   {
     reason: "nec_ix_auth_password",
-    re: /^\s*authentication\s+password\s+\S+\s+([^\s#;!]{4,})/i,
+    re: /^\s*authentication\s+password\s+\S+\s+(\S{4,})/i,
+  },
+  {
+    reason: "nec_ix_ike_policy_key",
+    re: /^\s*(?:ipsec\s+)?ike(?:v2)?\s+policy\b.*?\bkey\s+(?:(?:char|text|encrypted|hex|ascii|plain|cipher)\s+)?(\S{4,})/i,
   },
   {
     reason: "network_cli_ike_psk",
-    re: /^\s*(?:ipsec\s+)?ike(?:v2)?\s+(?:pre-?shared-?key|preshared-?key|authentication\s+psk)\b.*?\b(?:(?:key\s+)?(?:char|text|encrypted|hex|ascii|plain|cipher)|key(?!\s+(?:char|text|encrypted|hex|ascii|plain|cipher)\b))\s+([^\s#;!]{4,})/i,
+    re: /^\s*(?:ipsec\s+)?ike(?:v2)?\s+(?:pre-?shared-?key|preshared-?key|authentication\s+psk)\b.*?\b(?:(?:key\s+)?(?:char|text|encrypted|hex|ascii|plain|cipher)|key(?!\s+(?:char|text|encrypted|hex|ascii|plain|cipher)\b))\s+(\S{4,})/i,
   },
   {
     reason: "network_cli_preshared_key",
-    re: /^\s*(?:pre-?shared-?key|preshared-?key)\s+(?:(?:text|key|ascii|hex|plain|cipher|encrypted)\s+)?([^\s#;!]{4,})/i,
+    re: /^\s*(?:pre-?shared-?key|preshared-?key)\s+(?:(?:text|key|ascii|hex|plain|cipher|encrypted)\s+)?(\S{4,})/i,
   },
   {
     reason: "network_cli_snmp_community",
-    re: /^\s*(?:set\s+snmp\s+community|snmp-server\s+community|snmp-agent\s+(?:ip|ipv6)\s+community)\s+(?:(?:read|write|ro|rw)\s+)?([^\s#;!]{3,})/i,
+    re: /^\s*(?:set\s+snmp\s+community|snmp-server\s+community|snmp-agent\s+(?:ip|ipv6)\s+community)\s+(?:(?:read|write|ro|rw)\s+)?(\S{3,})/i,
   },
   {
     reason: "network_cli_snmp_host",
-    re: /^\s*snmp-server\s+host\s+\S+\s+(?:vrf\s+\S+\s+)?(?:informs\s+|traps\s+)?(?:version\s+(?:1|2c|3\s+(?:noauth|auth|priv))\s+)?([^\s#;!]{4,})/i,
+    re: /^\s*snmp-server\s+host\s+\S+\s+(?:vrf\s+\S+\s+)?(?:informs\s+|traps\s+)?(?:version\s+(?:1|2c|3\s+(?:noauth|auth|priv))?\s+)?(\S{4,})/i,
   },
   {
     reason: "network_cli_snmp_v3_user",
-    re: /^\s*snmp-server\s+user\s+\S+\s+\S+\s+v3\s+.*?\b(?:auth\s+(?:md5|sha\d*)|priv\s+(?:des|3des|aes\d*))\s+([^\s#;!]{4,})/i,
+    re: /^\s*snmp-server\s+user\s+\S+\s+\S+\s+v3\s+.*?\b(?:auth\s+(?:md5|sha\d*)|priv\s+(?:des|3des|aes\d*))\s+(\S{4,})/i,
   },
   {
     reason: "network_cli_ntp_key",
-    re: /^\s*ntp\s+authentication-key\s+\d+\s+(?:md5|sha\d*)\s+([^\s#;!]{4,})/i,
+    re: /^\s*ntp\s+authentication-key\s+\d+\s+(?:md5|sha\d*)\s+(\S{4,})/i,
   },
   {
     reason: "network_cli_enable_secret",
-    re: /^\s*enable\s+(?:secret|password)\s+(?:(?:0|5|7|8|9|plain|cipher|encrypted|level\s+\d+)\s+)*([^\s#;!]{4,})/i,
+    re: /^\s*enable\s+(?:secret|password)\s+(?:(?:0|5|7|8|9|plain|cipher|encrypted|level\s+\d+)\s+)*(\S{4,})/i,
   },
   {
     reason: "network_cli_username_secret",
-    re: /^\s*username\s+\S+\s+.*?\b(?:secret|password)\s+(?:(?:0|5|7|8|9|plain|cipher|encrypted)\s+)*([^\s#;!]{4,})/i,
+    re: /^\s*username\s+\S+\s+.*?\b(?:secret|password)\s+(?:(?:0|5|7|8|9|plain|cipher|encrypted)\s+)*(\S{4,})/i,
   },
   {
     reason: "yamaha_rtx_admin_password",
-    re: /^\s*(?:administrator|login)\s+password\s+([^\s#;!]{4,})/i,
+    re: /^\s*(?:administrator|login)\s+password\s+(\S{4,})/i,
   },
   {
     reason: "yamaha_rtx_pp_auth",
-    re: /^\s*pp\s+auth\s+username\s+\S+\s+([^\s#;!]{4,})/i,
+    re: /^\s*pp\s+auth\s+username\s+\S+\s+(\S{4,})/i,
   },
   {
     reason: "network_cli_isakmp_key",
-    re: /^\s*crypto\s+isakmp\s+key\s+(?:(?:0|6|7)\s+)?([^\s#;!]{4,})/i,
+    re: /^\s*crypto\s+isakmp\s+key\s+(?:(?:0|6|7)\s+)?(\S{4,})/i,
+  },
+  {
+    reason: "nec_ix_radius_host_key",
+    re: /^\s*radius\s+host\s+\S+.*?\bkey\s+(?:(?:char|text|encrypted|hex|ascii|plain|cipher|0|6|7)\s+)?(\S{4,})/i,
   },
   {
     reason: "network_cli_aaa_key",
-    re: /^\s*(?:radius-server|tacacs-server)\b.*?\bkey\s+(?:(?:0|6|7|plain|cipher|encrypted)\s+)?([^\s#;!]{4,})/i,
+    re: /^\s*(?:radius-server|tacacs-server)\b.*?\bkey\s+(?:(?:0|6|7|plain|cipher|encrypted)\s+)?(\S{4,})/i,
   },
   {
     reason: "network_cli_ppp_password",
-    re: /^\s*ppp\s+(?:chap|pap)\s+(?:sent-username\s+\S+\s+)?password\s+(?:(?:0|7|plain|cipher|encrypted)\s+)?([^\s#;!]{4,})/i,
+    re: /^\s*ppp\s+(?:chap|pap)\s+(?:sent-username\s+\S+\s+)?password\s+(?:(?:0|7|plain|cipher|encrypted)\s+)?(\S{4,})/i,
   },
   {
     reason: "network_cli_wpa_psk",
-    re: /^\s*wpa-psk\s+(?:ascii|hex)\s+(?:(?:0|7)\s+)?([^\s#;!]{6,})/i,
+    re: /^\s*wpa-psk\s+(?:ascii|hex)\s+(?:(?:0|7)\s+)?(\S{6,})/i,
   },
   {
     reason: "network_cli_bgp_neighbor_password",
-    re: /^\s*neighbor\s+\S+\s+password\s+(?:(?:0|7)\s+)?([^\s#;!]{4,})/i,
+    re: /^\s*neighbor\s+\S+\s+password\s+(?:(?:0|7)\s+)?(\S{4,})/i,
   },
   {
     reason: "network_cli_ospf_auth",
-    re: /^\s*ip\s+ospf\s+(?:authentication-key\s+(?:(?:0|7)\s+)?|message-digest-key\s+\d+\s+md5\s+(?:(?:0|7)\s+)?)([^\s#;!]{4,})/i,
+    re: /^\s*ip\s+ospf\s+(?:authentication-key\s+(?:(?:0|7)\s+)?|message-digest-key\s+\d+\s+md5\s+(?:(?:0|7)\s+)?)(\S{4,})/i,
+  },
+  {
+    reason: "network_cli_ospf_virtual_link",
+    re: /^\s*(?:area\s+\S+\s+)?virtual-link\s+\S+.*?\b(?:authentication-key\s+(?:(?:0|7)\s+)?|message-digest-key\s+\d+\s+md5\s+(?:(?:0|7)\s+)?)(\S{4,})/i,
   },
   {
     reason: "network_cli_key_string",
-    re: /^\s*key-string\s+(?:(?:0|7)\s+)?([^\s#;!]{4,})/i,
+    re: /^\s*key-string\s+(?:(?:0|7)\s+)?(\S{4,})/i,
   },
   {
     reason: "network_cli_hsrp_auth",
-    re: /^\s*standby\s+\d+\s+authentication\s+(?:(?:md5\s+key-string|text)\s+)?(?:(?:0|7)\s+)?([^\s#;!]{4,})/i,
+    re: /^\s*standby\s+\d+\s+authentication\s+(?:(?:md5\s+key-string|text)\s+)?(?:(?:0|7)\s+)?(\S{4,})/i,
   },
   {
     reason: "network_cli_junos_vyos_secret",
-    re: /^\s*(?:set\s+.*?\s+)?(?:encrypted-password|plaintext-password|pre-shared-secret|authentication-key)\s+["']?([^\s"';#]{4,})["']?/i,
+    re: /^\s*(?:set\s+.*?\s+)?(?:encrypted-password|plaintext-password|pre-shared-secret|authentication-key)\s+["']?([^\s"']{4,})["']?;?/i,
   },
 ];
 
 // Structural markers identifying a network device configuration file (for ambiguous `password <val>` lines like under `line vty`)
 const NETWORK_CONFIG_STRUCTURAL_RE =
   /^\s*(?:hostname\s+\S+|interface\s+\S+|line\s+(?:vty|con|aux)\b|router\s+(?:bgp|ospf|eigrp|rip)\b|ip\s+route\s+|snmp-server\s+|enable\s+(?:secret|password)|crypto\s+|vlan\s+\d+|set\s+(?:system|interfaces|protocols|vpn|service)\s+|pp\s+select\s+)/i;
-const NETWORK_VTY_PLAIN_PASSWORD_RE = /^\s*password\s+(?:(?:0|7)\s+)?([^\s#;!]{4,})\s*$/i;
+const NETWORK_VTY_PLAIN_PASSWORD_RE = /^\s*password\s+(?:(?:0|7)\s+)?(\S{4,})\s*$/i;
 
 const PLACEHOLDER_RE =
   /(your[_-]?|example|changeme|placeholder|replace[_-]?me|dummy|sample|test[_-]?key|xxxx|^\*+$|^<.+>$|\$\{|\{\{|process\.env|os\.environ|os\.getenv)/i;
@@ -345,14 +359,20 @@ const DOCKER_ENV_SPACE_SECRET_RE = new RegExp(
 );
 
 const SCRIPT_SECRET_ASSIGN_RE = new RegExp(
-  `^\\s*(?:export\\s+)?["']?(${SECRET_KEY_CORE})["']?\\s*(?:[:?+]?=|:)\\s*(?!=)(?:(["'])([^"'\\r\\n]{6,})\\2|([^\\s#;,$"'()[\\]{}]{6,}))`,
+  `^\\s*(?:export\\s+|\\$)?["']?(${SECRET_KEY_CORE})["']?(?:\\s*:\\s*[A-Za-z_][A-Za-z0-9_.\\[\\]| ]{0,32}?\\s*=|\\s*(?:[:?+]?=|:))\\s*(?!=)(?:(["'])([^"'\\r\\n]{6,})\\2|([^\\s#;,$"'()[\\]{}]{6,}))`,
   "i"
 );
 
 const CODE_HARDCODED_SECRET_RE = new RegExp(
-  `^\\s*(?:export\\s+)?(?:(?:const|let|var|final|static|public|private|protected|pub|val|readonly|constexpr|extern|inline)\\s+)*(?:[A-Za-z_][A-Za-z0-9_:<>\\[\\]*&]*\\s+){0,3}[*&]*["']?(${SECRET_KEY_CORE})["']?(?:\\[[0-9]*\\])?\\s*(?::=|=|:)\\s*(?!=)(["'\`])([^"'\`\\r\\n]{8,})\\2`,
+  `^\\s*(?:export\\s+)?(?:(?:const|let|var|final|static|public|private|protected|pub|val|readonly|constexpr|extern|inline|mut)\\s+)*(?:[A-Za-z_][A-Za-z0-9_:<>\\[\\]*&]*\\s+){0,3}[*&]*["']?(${SECRET_KEY_CORE})["']?(?:\\[[0-9]*\\])?(?:(?:\\s*:\\s*[A-Za-z_&*][A-Za-z0-9_:<>.\\[\\]|&*? ]{0,32}?|\\s+[A-Za-z_*][A-Za-z0-9_.*\\[\\]]{0,24})\\s*(?::=|=)|\\s*(?::=|=|:))\\s*(?!=)(["'\`])([^"'\`\\r\\n]{6,})\\2`,
   "i"
 );
+
+const SQL_IDENTIFIED_BY_RE =
+  /\b(?:IDENTIFIED\s+BY|WITH\s+(?:ENCRYPTED\s+)?PASSWORD|SET\s+PASSWORD\s*(?:FOR\s+\S+\s*)?=)\s*(['"])([^'"\r\n]{6,})\1/i;
+
+const DOC_PASSWORD_ASSIGN_RE =
+  /^\s*(?:[-*]\s+)?(?:\*{1,2}|`)?(password|passwd|passphrase|パスワード|暗証番号)(?:\*{1,2}|`)?\s*[:=：]\s*(?:["'`]([^"'`\r\n]{6,})["'`]|([^\s"'`,;()[\]{}]{6,}))/i;
 
 const C_DEFINE_SECRET_RE = new RegExp(
   `^\\s*#\\s*define\\s+(${SECRET_KEY_CORE})\\s+(["'])([^"'\\r\\n]{8,})\\2`,
@@ -429,25 +449,34 @@ function minLenForKey(keyName) {
   return SHORT_PASSWORD_KEY_RE.test(String(keyName || "")) ? 6 : 8;
 }
 
-export function assertSafeWorkspaceRoot(canonRoot) {
+export function assertSafeWorkspaceRoot(canonRoot, { homeDir = "" } = {}) {
   if (process.env.NANOVEC_ALLOW_HOME_ROOT === "1") {
     return;
   }
-  const norm = process.platform === "win32" ? canonRoot.toLowerCase() : canonRoot;
+  const norm = normalizeForRootCompare(canonRoot, process.platform);
+  const normLower = norm.toLowerCase();
   const fsRoot = path.parse(canonRoot).root;
-  const normFsRoot = process.platform === "win32" ? fsRoot.toLowerCase() : fsRoot;
+  const normFsRoot = normalizeForRootCompare(fsRoot, process.platform);
   if (norm === normFsRoot) {
     throw new Error(
       `Refusing to scan filesystem root '${canonRoot}'. Pass --root <project-dir> pointing to a repository.`
     );
   }
   try {
-    const homeCanon = fs.realpathSync(os.homedir());
-    const normHome = process.platform === "win32" ? homeCanon.toLowerCase() : homeCanon;
+    const homeCanon = fs.realpathSync(homeDir || os.homedir());
+    const normHome = normalizeForRootCompare(homeCanon, process.platform);
     if (norm === normHome) {
       throw new Error(
         `Refusing to scan user home directory '${canonRoot}'. Pass --root <project-dir> pointing to a repository (or set NANOVEC_ALLOW_HOME_ROOT=1 to override).`
       );
+    }
+    for (const stdDir of AUTO_BIND_HOME_DIRECT_STANDARD_DIRS) {
+      const stdNormLower = normalizeForRootCompare(path.join(homeCanon, stdDir), process.platform).toLowerCase();
+      if (normLower === stdNormLower) {
+        throw new Error(
+          `Refusing to scan home standard folder '${canonRoot}'. Pass --root <project-dir> pointing to a repository inside it (or set NANOVEC_ALLOW_HOME_ROOT=1 to override).`
+        );
+      }
     }
   } catch (err) {
     if (String(err?.message || "").startsWith("Refusing to scan")) {
@@ -1270,7 +1299,7 @@ export function detectSecretContent(text, relPath = "") {
       if (m) {
         const keyName = m[1];
         const val = m[3].trim();
-        if (val.length >= 8 && isAcceptableAssignmentValue(keyName, val, { isCode: true, isTestOrFixture })) {
+        if (val.length >= minLenForKey(keyName) && isAcceptableAssignmentValue(keyName, val, { isCode: true, isTestOrFixture })) {
           return "code_hardcoded_secret";
         }
       }
@@ -1350,10 +1379,32 @@ export function detectSecretContent(text, relPath = "") {
         }
       }
     }
-  } else {
-    // Docs (.md/.markdown/.rst) & other extensions: block known secret key assignments with real entropy
+  } else if (SQL_EXTS.has(ext)) {
+    // SQL scripts & migrations: block IDENTIFIED BY / WITH PASSWORD / SET PASSWORD / password='...'
     for (const line of lines) {
-      if (line.length < 14 || (!line.includes("=") && !line.includes(":"))) continue;
+      if (line.length < 10 || !FAST_ASSIGN_PREFILTER_RE.test(line)) continue;
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("--") || trimmed.startsWith("/*")) continue;
+      const sm = SQL_IDENTIFIED_BY_RE.exec(line);
+      if (sm) {
+        const val = sm[2].trim();
+        if (val.length >= 6 && isAcceptableAssignmentValue("password", val, { isTestOrFixture })) {
+          return "sql_secret_password";
+        }
+      }
+      const cm = CONFIG_SECRET_LINE_RE.exec(line);
+      if (cm) {
+        const keyName = cm[1];
+        const val = (cm[3] !== undefined ? cm[3] : cm[4] || "").trim();
+        if (val.length >= minLenForKey(keyName) && isAcceptableAssignmentValue(keyName, val, { isTestOrFixture })) {
+          return "sql_secret_password";
+        }
+      }
+    }
+  } else {
+    // Docs (.md/.markdown/.rst) & other extensions: block known secret keys and explicit password:/パスワード: lines with real entropy
+    for (const line of lines) {
+      if (line.length < 10 || (!line.includes("=") && !line.includes(":") && !line.includes("："))) continue;
       if (!FAST_ASSIGN_PREFILTER_RE.test(line)) continue;
       const m = KNOWN_SECRET_KEY_ASSIGN_RE.exec(line);
       if (m) {
@@ -1361,6 +1412,17 @@ export function detectSecretContent(text, relPath = "") {
         const val = (m[3] !== undefined ? m[3] : m[4] || "").trim();
         if (
           val.length >= 8 &&
+          isAcceptableAssignmentValue(keyName, val, { isTestOrFixture, requireEntropy: true })
+        ) {
+          return "doc_secret_assignment";
+        }
+      }
+      const dm = DOC_PASSWORD_ASSIGN_RE.exec(line);
+      if (dm) {
+        const keyName = dm[1];
+        const val = (dm[2] !== undefined ? dm[2] : dm[3] || "").trim();
+        if (
+          val.length >= 6 &&
           isAcceptableAssignmentValue(keyName, val, { isTestOrFixture, requireEntropy: true })
         ) {
           return "doc_secret_assignment";
@@ -1743,10 +1805,14 @@ export function scanWorkspace(
     non_utf8: 0,
     too_large: 0,
     budget_or_limit: 0,
+    skipped_dir: 0,
   };
   const blockedSecretFiles = [];
   const oversizedFiles = [];
   const budgetSkippedFiles = [];
+  const skippedDefaultDirs = [];
+  const gitignoreSkippedPaths = [];
+  const nonUtf8Files = [];
   let totalBytes = 0;
 
   try {
@@ -1824,6 +1890,10 @@ export function scanWorkspace(
 
       if (ent.isDirectory()) {
         if (SKIP_DIRS.has(name)) {
+          if (!VCS_OR_IDE_SKIP_DIRS.has(name)) {
+            skippedByReason.skipped_dir += 1;
+            skippedDefaultDirs.push(rel);
+          }
           continue;
         }
         if (name.startsWith(".") && !ALLOWED_DOT_DIRS.has(name)) {
@@ -1832,7 +1902,10 @@ export function scanWorkspace(
         const ign = evaluateIgnoreLayers(rel, true, layers);
         if (ign.ignored) {
           if (ign.reason === "nanovecignore") skippedByReason.nanovecignore += 1;
-          else skippedByReason.gitignore += 1;
+          else {
+            skippedByReason.gitignore += 1;
+            gitignoreSkippedPaths.push(rel);
+          }
           continue;
         }
         walk(abs, rel, layers);
@@ -1857,7 +1930,10 @@ export function scanWorkspace(
       const ign = evaluateIgnoreLayers(rel, false, layers);
       if (ign.ignored) {
         if (ign.reason === "nanovecignore") skippedByReason.nanovecignore += 1;
-        else skippedByReason.gitignore += 1;
+        else {
+          skippedByReason.gitignore += 1;
+          gitignoreSkippedPaths.push(rel);
+        }
         continue;
       }
 
@@ -1905,6 +1981,7 @@ export function scanWorkspace(
         }
         if (cached.skipReason === "non_utf8") {
           skippedByReason.non_utf8 += 1;
+          nonUtf8Files.push(rel);
           nextDiskCache?.set(rel, { m: st.mtimeMs, z: st.size, s: "non_utf8" });
           continue;
         }
@@ -1942,6 +2019,7 @@ export function scanWorkspace(
         }
         if (diskCached.s === "non_utf8") {
           skippedByReason.non_utf8 += 1;
+          nonUtf8Files.push(rel);
           nextDiskCache?.set(rel, diskCached);
           statCache?.set(abs, { scannerVersion: SCANNER_VERSION, mtimeMs: st.mtimeMs, size: st.size, skipReason: "non_utf8" });
           continue;
@@ -2026,6 +2104,7 @@ export function scanWorkspace(
         text = utf8FatalDecoder.decode(buf);
       } catch {
         skippedByReason.non_utf8 += 1;
+        nonUtf8Files.push(rel);
         statCache?.set(abs, { scannerVersion: SCANNER_VERSION, mtimeMs: st.mtimeMs, size: st.size, skipReason: "non_utf8" });
         nextDiskCache?.set(rel, { m: st.mtimeMs, z: st.size, s: "non_utf8" });
         diskCacheDirty = true;
@@ -2102,6 +2181,12 @@ export function scanWorkspace(
     oversizedCount: skippedByReason.too_large,
     budgetSkippedFiles,
     budgetOrLimitSkippedCount: skippedByReason.budget_or_limit,
+    skippedDefaultDirs,
+    skippedDirsCount: skippedByReason.skipped_dir,
+    gitignoreSkippedPaths,
+    gitignoreSkippedCount: skippedByReason.gitignore,
+    nonUtf8Files,
+    nonUtf8Count: skippedByReason.non_utf8,
   };
   return {
     workspaceId,

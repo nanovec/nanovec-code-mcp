@@ -403,6 +403,39 @@ export function buildLocalBlindSpots(localBlindSpots, scopePrefix, flag) {
         )
       : 0;
 
+  const rawSkippedDirs = Array.isArray(localBlindSpots.skippedDefaultDirs)
+    ? localBlindSpots.skippedDefaultDirs
+    : Array.isArray(localBlindSpots.skipped_default_dirs)
+      ? localBlindSpots.skipped_default_dirs
+      : null;
+  const skippedDirsCount = rawSkippedDirs
+    ? rawSkippedDirs.filter((p) => matchesScopePrefix(p, cleanPrefix)).length
+    : !cleanPrefix
+      ? Math.max(0, Number(localBlindSpots.skippedDirsCount ?? localBlindSpots.skipped_dirs_count ?? 0) || 0)
+      : 0;
+
+  const rawGitignorePaths = Array.isArray(localBlindSpots.gitignoreSkippedPaths)
+    ? localBlindSpots.gitignoreSkippedPaths
+    : Array.isArray(localBlindSpots.gitignore_skipped_paths)
+      ? localBlindSpots.gitignore_skipped_paths
+      : null;
+  const gitignoreCount = rawGitignorePaths
+    ? rawGitignorePaths.filter((p) => matchesScopePrefix(p, cleanPrefix)).length
+    : !cleanPrefix
+      ? Math.max(0, Number(localBlindSpots.gitignoreSkippedCount ?? localBlindSpots.gitignore_skipped_count ?? 0) || 0)
+      : 0;
+
+  const rawNonUtf8Files = Array.isArray(localBlindSpots.nonUtf8Files)
+    ? localBlindSpots.nonUtf8Files
+    : Array.isArray(localBlindSpots.non_utf8_files)
+      ? localBlindSpots.non_utf8_files
+      : null;
+  const nonUtf8Count = rawNonUtf8Files
+    ? rawNonUtf8Files.filter((p) => matchesScopePrefix(p, cleanPrefix)).length
+    : !cleanPrefix
+      ? Math.max(0, Number(localBlindSpots.nonUtf8Count ?? localBlindSpots.non_utf8_count ?? 0) || 0)
+      : 0;
+
   const out = {};
   if (matchedSecrets.length > 0) {
     const injFlag = flag || { detected: false };
@@ -418,6 +451,15 @@ export function buildLocalBlindSpots(localBlindSpots, scopePrefix, flag) {
   }
   if (budgetCount > 0) {
     out.budget_or_limit_skipped_count = budgetCount;
+  }
+  if (skippedDirsCount > 0) {
+    out.skipped_dirs_count = skippedDirsCount;
+  }
+  if (gitignoreCount > 0) {
+    out.gitignore_skipped_count = gitignoreCount;
+  }
+  if (nonUtf8Count > 0) {
+    out.non_utf8_count = nonUtf8Count;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -618,11 +660,19 @@ const MAX_IMPACT_CALLERS_VERBOSE = 50;
 const MAX_IMPACT_SAMPLE_REFS = 3;
 const MAX_IMPACT_SAMPLE_REFS_VERBOSE = 10;
 
-function capImpactList(out, listKey, totalKey, arr, maxItems = MAX_IMPACT_LIST_ITEMS) {
-  if (!Array.isArray(arr)) return false;
+function capImpactList(out, listKey, totalKey, arr, maxItems = MAX_IMPACT_LIST_ITEMS, rawTotal = undefined) {
+  if (!Array.isArray(arr)) {
+    if (typeof rawTotal === "number" && Number.isFinite(rawTotal) && rawTotal > 0) {
+      out[totalKey] = rawTotal;
+      return true;
+    }
+    return false;
+  }
   out[listKey] = arr.slice(0, maxItems);
-  if (arr.length > maxItems) {
-    out[totalKey] = arr.length;
+  const serverTotal = typeof rawTotal === "number" && Number.isFinite(rawTotal) ? rawTotal : 0;
+  const effectiveTotal = Math.max(arr.length, serverTotal);
+  if (effectiveTotal > out[listKey].length) {
+    out[totalKey] = effectiveTotal;
     return true;
   }
   return false;
@@ -701,17 +751,44 @@ export function formatCodeImpactResult(
   let wasTruncated = raw.truncated === true;
 
   if (raw.reference_count !== undefined) out.reference_count = raw.reference_count;
-  if (capImpactList(out, "affected_files", "affected_files_total", sanitizeMetadataList(raw.affected_files, metaInjFlag), maxListItems)) {
+  if (
+    capImpactList(
+      out,
+      "affected_files",
+      "affected_files_total",
+      sanitizeMetadataList(raw.affected_files, metaInjFlag),
+      maxListItems,
+      raw.affected_files_total
+    )
+  ) {
     wasTruncated = true;
   }
-  if (capImpactList(out, "affected_tests", "affected_tests_total", sanitizeMetadataList(raw.affected_tests, metaInjFlag), maxListItems)) {
+  if (
+    capImpactList(
+      out,
+      "affected_tests",
+      "affected_tests_total",
+      sanitizeMetadataList(raw.affected_tests, metaInjFlag),
+      maxListItems,
+      raw.affected_tests_total
+    )
+  ) {
     wasTruncated = true;
   }
   if (
     Array.isArray(raw.direct_tests) &&
     JSON.stringify(raw.direct_tests) !== JSON.stringify(raw.affected_tests || [])
   ) {
-    if (capImpactList(out, "direct_tests", "direct_tests_total", sanitizeMetadataList(raw.direct_tests, metaInjFlag), maxListItems)) {
+    if (
+      capImpactList(
+        out,
+        "direct_tests",
+        "direct_tests_total",
+        sanitizeMetadataList(raw.direct_tests, metaInjFlag),
+        maxListItems,
+        raw.direct_tests_total
+      )
+    ) {
       wasTruncated = true;
     }
   }
@@ -722,7 +799,8 @@ export function formatCodeImpactResult(
         "reverse_importers",
         "reverse_importers_total",
         sanitizeMetadataList(raw.reverse_importers, metaInjFlag),
-        maxListItems
+        maxListItems,
+        raw.reverse_importers_total
       )
     ) {
       wasTruncated = true;
@@ -777,12 +855,20 @@ export function formatCodeImpactResult(
     if (Array.isArray(raw.callers) && raw.callers.length > 0) {
       const ordered = orderProdFirst(raw.callers);
       out.callers = sanitizeMetadataList(ordered.slice(0, maxCallers), metaInjFlag);
-      if (ordered.length > maxCallers) {
-        out.callers_total = ordered.length;
+      const effectiveCallersTotal = Math.max(
+        ordered.length,
+        typeof raw.callers_total === "number" && Number.isFinite(raw.callers_total) ? raw.callers_total : 0
+      );
+      if (effectiveCallersTotal > out.callers.length) {
+        out.callers_total = effectiveCallersTotal;
         wasTruncated = true;
       }
     } else if (Array.isArray(raw.callers)) {
       out.callers = [];
+      if (typeof raw.callers_total === "number" && raw.callers_total > 0) {
+        out.callers_total = raw.callers_total;
+        wasTruncated = true;
+      }
     }
   }
 

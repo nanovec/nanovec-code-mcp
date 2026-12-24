@@ -275,6 +275,7 @@ export class CloudClient {
 
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       let resp;
+      let text;
       try {
         resp = await fetch(`${this.apiUrl}${endpoint}`, {
           method,
@@ -283,6 +284,7 @@ export class CloudClient {
           redirect: "error",
           signal: AbortSignal.timeout(this.timeoutMs),
         });
+        text = await resp.text();
       } catch (err) {
         const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
         const allowTimeoutRetry = retryOnTimeout && endpoint !== "/v1/mcp/call";
@@ -304,7 +306,6 @@ export class CloudClient {
         throw formatFetchError(err, endpoint);
       }
 
-      const text = await resp.text();
       let json;
       let parsedJson = true;
       try {
