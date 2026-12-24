@@ -9,7 +9,7 @@ import { MAX_AUTO_BOUND_ROOTS, validateAutoBindRoot } from "./scanner.mjs";
 const PKG_JSON = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 );
-export const CLIENT_VERSION = String(PKG_JSON.version || "0.9.10");
+export const CLIENT_VERSION = String(PKG_JSON.version || "0.9.37");
 const MCP_PROTOCOL_VERSION = "2024-11-05";
 export const SKILL_RESOURCE_URI = "skill://nanovec-code-navigator/SKILL.md";
 const SKILL_MD_URL = new URL("../skill/SKILL.md", import.meta.url);

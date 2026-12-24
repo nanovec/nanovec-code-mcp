@@ -37,6 +37,7 @@ const CODE_IMPACT_KNOWN_KEYS = new Set([
   "symbol_found",
   "file_found",
   "risk_level",
+  "risk_reason",
   "reference_count",
   "affected_files",
   "affected_files_total",
@@ -128,6 +129,7 @@ const ENVELOPE_AND_NOISE_KEYS = new Set([
   "granularity_mode",
   "granularity_hint",
   "returned",
+  "recommended_k",
 ]);
 
 const NORMAL_DATA_TRUST = new Set(["trusted"]);
@@ -732,6 +734,9 @@ export function formatCodeImpactResult(
     out.risk_level = "unknown";
   } else if (raw.risk_level !== undefined) {
     out.risk_level = raw.risk_level;
+  }
+  if (typeof raw.risk_reason === "string" && raw.risk_reason.trim()) {
+    out.risk_reason = sanitizeMetadataField(raw.risk_reason.trim(), metaInjFlag);
   }
   const isVerbose = Boolean(verbose);
   const charBudget = isVerbose ? MAX_CODE_IMPACT_CHARS_VERBOSE : MAX_CODE_IMPACT_CHARS;
