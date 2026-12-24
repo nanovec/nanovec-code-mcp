@@ -7,7 +7,7 @@ const MAX_FILE_BYTES = 512 * 1024;
 // IMPORTANT: Bump SCANNER_VERSION whenever secret-detection rules, blocked paths,
 // or file-inclusion filters change so stale disk/in-process scan caches are invalidated
 // and previously cached "safe" files are re-scanned under the new rules.
-export const SCANNER_VERSION = 8;
+export const SCANNER_VERSION = 9;
 const SKIP_DIRS = new Set([
   ".git",
   ".hg",
@@ -364,7 +364,7 @@ const SCRIPT_SECRET_ASSIGN_RE = new RegExp(
 );
 
 const CODE_HARDCODED_SECRET_RE = new RegExp(
-  `^\\s*(?:export\\s+)?(?:(?:const|let|var|final|static|public|private|protected|pub|val|readonly|constexpr|extern|inline|mut)\\s+)*(?:[A-Za-z_][A-Za-z0-9_:<>\\[\\]*&]*\\s+){0,3}[*&]*["']?(${SECRET_KEY_CORE})["']?(?:\\[[0-9]*\\])?(?:(?:\\s*:\\s*[A-Za-z_&*][A-Za-z0-9_:<>.\\[\\]|&*? ]{0,32}?|\\s+[A-Za-z_*][A-Za-z0-9_.*\\[\\]]{0,24})\\s*(?::=|=)|\\s*(?::=|=|:))\\s*(?!=)(["'\`])([^"'\`\\r\\n]{6,})\\2`,
+  `^\\s*(?:export\\s+)?(?:(?:const|let|var|final|static|public|private|protected|internal|pub|val|readonly|constexpr|extern|inline|mut|volatile|transient|sealed|override|virtual|required)\\s+)*(?:[A-Za-z_][A-Za-z0-9_.:<>\\[\\]*&?]*\\s+){0,3}[*&]*["']?(${SECRET_KEY_CORE})["']?(?:\\[[0-9]*\\])?(?:(?:\\s*:\\s*[A-Za-z_&*][A-Za-z0-9_:<>.\\[\\]|&*? ]{0,32}?|\\s+[A-Za-z_*][A-Za-z0-9_.*\\[\\]]{0,24})\\s*(?::=|=)|\\s*(?::=|=>|=|:))\\s*(?!=)@?(["'\`])([^"'\`\\r\\n]{6,})\\2`,
   "i"
 );
 

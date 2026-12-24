@@ -247,3 +247,51 @@ test("v0.9.35 audit #4b: resp.text() body timeout is caught and counted by circu
     srv.close();
   }
 });
+
+test("v0.9.36: Java and C# typed constants/fields are detected while placeholders remain allowed, and package.json has no warifudev/", () => {
+  // Java typed constants & qualified types
+  assert.equal(
+    detectSecretContent('private static final String DB_PASSWORD = "S3cr3tJava99!";\n', "App.java"),
+    "code_hardcoded_secret"
+  );
+  assert.equal(
+    detectSecretContent('public static final java.lang.String API_SECRET = "S3cr3tJava99!";\n', "App.java"),
+    "code_hardcoded_secret"
+  );
+  assert.equal(
+    detectSecretContent('protected volatile String authToken = "S3cr3tTok99!";\n', "App.java"),
+    "code_hardcoded_secret"
+  );
+
+  // C# typed constants, readonly/internal/nullable fields, verbatim strings, and expression-bodied properties
+  assert.equal(
+    detectSecretContent('const string ApiSecret = "S3cr3tCs99!";\n', "Config.cs"),
+    "code_hardcoded_secret"
+  );
+  assert.equal(
+    detectSecretContent('private static readonly string DbPassword = "S3cr3tCs99!";\n', "Config.cs"),
+    "code_hardcoded_secret"
+  );
+  assert.equal(
+    detectSecretContent('internal static readonly string? ApiSecret = @"S3cr3tCs99!";\n', "Config.cs"),
+    "code_hardcoded_secret"
+  );
+  assert.equal(
+    detectSecretContent('public static string DbPassword => "S3cr3tCs99!";\n', "Config.cs"),
+    "code_hardcoded_secret"
+  );
+
+  // Placeholders must remain allowed
+  assert.equal(
+    detectSecretContent('private static final String DB_PASSWORD = "YOUR_PASSWORD";\n', "App.java"),
+    null
+  );
+  assert.equal(
+    detectSecretContent('private static readonly string DbPassword = "example_placeholder";\n', "Config.cs"),
+    null
+  );
+
+  // package.json must have no remaining warifudev/ reference
+  const pkgRaw = fs.readFileSync(new URL("../package.json", import.meta.url), "utf8");
+  assert.doesNotMatch(pkgRaw, /warifudev\//i);
+});

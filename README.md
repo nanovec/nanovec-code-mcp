@@ -76,7 +76,7 @@ Measured with local LLM `Qwen4-35B-A3B-UD-Q5_K_XL` (honest real-world runs compa
 
 ## Why NanoVec
 
-1. **Your limits last longer** — Lean 4-tool default profile (**`~746 tok`** / `2,983 chars` schema in `v0.9.35`) cuts input tokens by **15–30%** across 5 statically typed languages vs. `ripgrep 16.0.0`, and up to **~69–74% total** (**-75.7% to -90.0% median**) on heavy multi-turn exploration smoke tasks.
+1. **Your limits last longer** — Lean 4-tool default profile (**`~746 tok`** / `2,983 chars` schema in `v0.9.36`) cuts input tokens by **15–30%** across 5 statically typed languages vs. `ripgrep 16.0.0`, and up to **~69–74% total** (**-75.7% to -90.0% median**) on heavy multi-turn exploration smoke tasks.
 2. **Find the right code in 1 call** — Search English codebases in **English, Japanese, Chinese, Korean, Spanish, French, German, and more**, and jump straight to the matching functions.
 3. **Static call graphs & pre-edit impact across 14 languages** — One call lists callers, callees, references, and affected test files across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)` (symbol extraction & cross-file call graphs), `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
 
