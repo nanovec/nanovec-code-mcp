@@ -8,6 +8,115 @@ const MAX_CONFIDENCE_NOTE_CHARS = 40;
 const MAX_SNIPPET_CHARS = 500;
 const SNIPPET_CONTEXT_RADIUS = 3;
 const MAX_BLIND_SPOT_SECRET_PATHS = 10;
+const MAX_DYNAMIC_BOUNDARIES = 5;
+
+const CODE_SEARCH_KNOWN_KEYS = new Set([
+  "query",
+  "confidence",
+  "confidence_note",
+  "total_hits",
+  "hits",
+  "matched_terms",
+  "missing_terms",
+  "indexed_files_in_scope",
+  "truncated_files_in_scope",
+  "match_kind",
+  "blind_spots",
+  "rerank_skipped_reason",
+  "data_trust",
+  "coverage_status",
+  "security_warnings",
+  "cutoff_applied",
+  "dropped_hits",
+  "returned_hits",
+]);
+
+const CODE_IMPACT_KNOWN_KEYS = new Set([
+  "target",
+  "target_kind",
+  "symbol_found",
+  "file_found",
+  "risk_level",
+  "reference_count",
+  "affected_files",
+  "affected_files_total",
+  "affected_tests",
+  "affected_tests_total",
+  "direct_tests",
+  "direct_tests_total",
+  "reverse_importers",
+  "reverse_importers_total",
+  "direct_callers",
+  "direct_callers_total",
+  "indirect_callers",
+  "indirect_callers_total",
+  "callers",
+  "callers_total",
+  "completeness",
+  "sample_references",
+  "truncated",
+  "indexed_files_in_scope",
+  "truncated_files_in_scope",
+  "match_kind",
+  "blind_spots",
+  "dynamic_boundaries",
+  "data_trust",
+  "coverage_status",
+  "security_warnings",
+  "confidence_note",
+]);
+
+function warnDroppedServerKeys(toolName, raw, out, knownKeys) {
+  if (process.env.NANOVEC_DEBUG !== "1" || !raw || typeof raw !== "object") return;
+  const dropped = [];
+  for (const k of Object.keys(raw)) {
+    if (raw[k] === undefined) continue;
+    if (ENVELOPE_AND_NOISE_KEYS.has(k) || knownKeys.has(k)) continue;
+    if (out && typeof out === "object" && k in out) continue;
+    dropped.push(k);
+  }
+  if (dropped.length > 0) {
+    try {
+      process.stderr.write(
+        `[nanovec-debug] ${JSON.stringify({ event: "dropped_server_keys", tool: toolName, dropped_server_keys: dropped })}\n`
+      );
+    } catch {
+      // ignore stderr write errors
+    }
+  }
+}
+
+function sanitizeDynamicBoundaries(rawList, flag, maxItems = MAX_DYNAMIC_BOUNDARIES) {
+  if (!Array.isArray(rawList) || rawList.length === 0) return undefined;
+  const injFlag = flag || { detected: false };
+  return rawList.slice(0, maxItems).map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return sanitizeGenericValue(item, injFlag, 1);
+    }
+    const clean = {};
+    for (const [k, v] of Object.entries(item)) {
+      if (v === undefined) continue;
+      if (k === "file" || k === "label" || k === "key") {
+        clean[k] = sanitizeMetadataField(v, injFlag);
+      } else if (k === "snippet") {
+        if (typeof v === "string") {
+          const s = sanitizeUntrustedCodeText(v);
+          if (s.detected) injFlag.detected = true;
+          clean[k] = s.text;
+        } else {
+          clean[k] = v;
+        }
+      } else if (k === "form") {
+        clean[k] = typeof v === "string" ? sanitizeMetadataField(v, injFlag) : v;
+      } else if (k === "line") {
+        clean[k] = v;
+      } else {
+        clean[k] = typeof v === "object" || typeof v === "string" ? sanitizeGenericValue(v, injFlag, 1) : v;
+      }
+    }
+    return clean;
+  });
+}
 
 const ENVELOPE_AND_NOISE_KEYS = new Set([
   "workspace_id",
@@ -421,6 +530,9 @@ export function formatCodeSearchResult(
   if (Array.isArray(raw.missing_terms)) {
     out.missing_terms = sanitizeMetadataList(raw.missing_terms, fieldInjFlag);
   }
+  if (typeof raw.rerank_skipped_reason === "string" && raw.rerank_skipped_reason.trim()) {
+    out.rerank_skipped_reason = sanitizeMetadataField(raw.rerank_skipped_reason.trim(), fieldInjFlag);
+  }
   attachPassthroughScopeFields(out, raw, fieldInjFlag);
   const computedBlindSpots = buildLocalBlindSpots(localBlindSpots, pathPrefix, fieldInjFlag);
 
@@ -473,6 +585,7 @@ export function formatCodeSearchResult(
   if (computedBlindSpots) {
     out.local_blind_spots = computedBlindSpots;
   }
+  warnDroppedServerKeys("code_search", raw, out, CODE_SEARCH_KNOWN_KEYS);
   return out;
 }
 
@@ -705,6 +818,7 @@ export function formatCodeImpactResult(
 
   attachPassthroughScopeFields(out, raw, metaInjFlag);
   const computedBlindSpots = buildLocalBlindSpots(localBlindSpots, pathPrefix, metaInjFlag);
+  const sanitizedDynamicBoundaries = sanitizeDynamicBoundaries(raw.dynamic_boundaries, metaInjFlag, MAX_DYNAMIC_BOUNDARIES);
 
   if (metaInjFlag.detected) {
     extraWarnings.push(
@@ -787,9 +901,13 @@ export function formatCodeImpactResult(
   if (out.truncated === true && out.completeness === "COMPLETE") {
     out.completeness = "PARTIAL";
   }
+  if (sanitizedDynamicBoundaries) {
+    out.dynamic_boundaries = sanitizedDynamicBoundaries;
+  }
   if (computedBlindSpots) {
     out.local_blind_spots = computedBlindSpots;
   }
+  warnDroppedServerKeys("code_impact", raw, out, CODE_IMPACT_KNOWN_KEYS);
   return out;
 }
 
@@ -879,6 +997,13 @@ export function formatMcpToolOutput({
     if (k === "coverage_status" && NORMAL_COVERAGE_STATUS.has(v)) continue;
     if (k === "confidence_note") {
       out[k] = shortenConfidenceNote(v);
+      continue;
+    }
+    if (k === "dynamic_boundaries") {
+      const sanitized = sanitizeDynamicBoundaries(v, injFlag, MAX_DYNAMIC_BOUNDARIES);
+      if (sanitized) {
+        out[k] = sanitized;
+      }
       continue;
     }
     out[k] = SANITIZE_GENERIC_KEYS.has(k) || (v && typeof v === "object")

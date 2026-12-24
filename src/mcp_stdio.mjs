@@ -120,7 +120,11 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
         type: "object",
         required: ["query"],
         properties: {
-          query: { type: "string" },
+          query: {
+            type: "string",
+            description:
+              'Search query; supports optional inline filters lang:, kind:, path:, name: (quote spaces e.g. path:"my dir"; unknown prefixes are treated as plain query terms)',
+          },
           top_k: {
             type: "integer",
             default: 3,
@@ -348,7 +352,11 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
   const coreList = list.map((t) => {
     if (t.name !== "code_search") return t;
     const props = {
-      query: { type: "string" },
+      query: {
+        type: "string",
+        description:
+          'Search query; supports optional inline filters lang:, kind:, path:, name: (quote spaces e.g. path:"my dir"; unknown prefixes are treated as plain query terms)',
+      },
       top_k: { type: "integer", default: 3 },
       path_prefix: { type: "string" },
       lang: { type: "string" },
