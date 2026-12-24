@@ -3,7 +3,7 @@
  * Syncs version pins across nanovec-code-mcp (and optional server.json / nanovec-pack mcp_config).
  * Usage:
  *   node scripts/bump-version.mjs 0.9.26
- *   node scripts/bump-version.mjs 0.9.26 --pack-config C:\Users\jagsa\Documents\nanovec-pack\nanovec-pack\mcp_config.json
+ *   node scripts/bump-version.mjs 0.9.34 --pack-config ../nanovec-pack/plugin/mcp_config.json
  */
 import fs from "node:fs";
 import path from "node:path";

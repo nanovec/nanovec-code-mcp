@@ -15,7 +15,7 @@
    ```
    node scripts/bump-version.mjs 0.9.X
    # Pack 側も同時更新する場合:
-   # node scripts/bump-version.mjs 0.9.X --pack-config C:\Users\jagsa\Documents\nanovec-pack\nanovec-pack\mcp_config.json
+   # node scripts/bump-version.mjs 0.9.X --pack-config ../nanovec-pack/plugin/mcp_config.json
    
    ```
 

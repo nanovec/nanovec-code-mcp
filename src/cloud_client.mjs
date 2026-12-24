@@ -227,7 +227,13 @@ export class CloudClient {
     }
   }
 
-  async _jsonFetch(endpoint, method = "GET", body = null, maxRetries = 2, { anonymous = false, bypassCircuit = false } = {}) {
+  async _jsonFetch(
+    endpoint,
+    method = "GET",
+    body = null,
+    maxRetries = 2,
+    { anonymous = false, bypassCircuit = false, retryOnTimeout = true } = {}
+  ) {
     if (!bypassCircuit && this.circuitOpenUntil > 0) {
       const now = this.nowFn();
       if (now < this.circuitOpenUntil) {
@@ -279,7 +285,8 @@ export class CloudClient {
         });
       } catch (err) {
         const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
-        if (attempt < maxRetries) {
+        const allowTimeoutRetry = retryOnTimeout && endpoint !== "/v1/mcp/call";
+        if (attempt < maxRetries && (!isTimeout || allowTimeoutRetry)) {
           const delayMs = 400 * Math.pow(2, attempt);
           await new Promise((r) => setTimeout(r, delayMs));
           continue;
@@ -299,9 +306,11 @@ export class CloudClient {
 
       const text = await resp.text();
       let json;
+      let parsedJson = true;
       try {
         json = JSON.parse(text);
       } catch {
+        parsedJson = false;
         json = { raw: text };
       }
 
@@ -313,6 +322,14 @@ export class CloudClient {
       }
       if (resp.status >= 500) {
         if (!bypassCircuit) this._recordCircuitFailure();
+      } else if (resp.ok && resp.status !== 204 && !parsedJson) {
+        if (!bypassCircuit) this._recordCircuitFailure();
+        throw new Error(
+          `invalid non-JSON response (${resp.status}) from ${endpoint}: ${text.slice(0, 120).replace(/\s+/g, " ")}`
+        );
+      } else if (resp.ok && json && typeof json === "object" && !Array.isArray(json) && json.error) {
+        if (!bypassCircuit) this._recordCircuitFailure();
+        throw new Error(`cloud error (${resp.status}) from ${endpoint}: ${formatHttpErrorBody(resp.status, json)}`);
       } else {
         this._recordCircuitSuccess();
       }
@@ -576,21 +593,33 @@ export class CloudClient {
 
     let retry410 = false;
     const mcpCallStartMs = Date.now();
-    let res = await this._jsonFetch("/v1/mcp/call", "POST", {
-      workspace_id: workspaceId,
-      tool: toolName,
-      arguments: args,
-    });
+    let res = await this._jsonFetch(
+      "/v1/mcp/call",
+      "POST",
+      {
+        workspace_id: workspaceId,
+        tool: toolName,
+        arguments: args,
+      },
+      2,
+      { retryOnTimeout: false }
+    );
 
     // Transparent 410 WORKSPACE_EXPIRED auto-resync + single retry
     if (res.status === 410 && res.data?.error === "WORKSPACE_EXPIRED") {
       retry410 = true;
       await this.syncWorkspace(rootDir, true);
-      res = await this._jsonFetch("/v1/mcp/call", "POST", {
-        workspace_id: workspaceId,
-        tool: toolName,
-        arguments: args,
-      });
+      res = await this._jsonFetch(
+        "/v1/mcp/call",
+        "POST",
+        {
+          workspace_id: workspaceId,
+          tool: toolName,
+          arguments: args,
+        },
+        2,
+        { retryOnTimeout: false }
+      );
     }
     const mcpCallMs = Date.now() - mcpCallStartMs;
     logDebugTiming("call_tool", {

@@ -7,7 +7,7 @@ const MAX_FILE_BYTES = 512 * 1024;
 // IMPORTANT: Bump SCANNER_VERSION whenever secret-detection rules, blocked paths,
 // or file-inclusion filters change so stale disk/in-process scan caches are invalidated
 // and previously cached "safe" files are re-scanned under the new rules.
-export const SCANNER_VERSION = 6;
+export const SCANNER_VERSION = 7;
 const SKIP_DIRS = new Set([
   ".git",
   ".hg",
@@ -661,6 +661,9 @@ export function validateAutoBindRoot(rawRoot, options = {}) {
   }
 
   // 2. User home directory itself, home direct standard dirs, and credential/config subtrees (never overridable)
+  // Compare standard/sensitive home subtrees case-insensitively across all OSes (Windows, macOS, Linux).
+  const normCanonLower = normCanon.toLowerCase();
+  const normRawLower = normRaw.toLowerCase();
   if (homeDirRaw) {
     const homeCanon = resolveRealIfPossible(homeDirRaw);
     const normHome = normalizeForRootCompare(homeCanon, platform);
@@ -668,8 +671,8 @@ export function validateAutoBindRoot(rawRoot, options = {}) {
       throw new Error(`Refusing denied workspace root (user home directory). ${retryHint}`);
     }
     for (const stdDir of AUTO_BIND_HOME_DIRECT_STANDARD_DIRS) {
-      const stdNorm = normalizeForRootCompare(path.join(homeCanon, stdDir), platform);
-      if (normCanon === stdNorm || normRaw === stdNorm) {
+      const stdNormLower = normalizeForRootCompare(path.join(homeCanon, stdDir), platform).toLowerCase();
+      if (normCanonLower === stdNormLower || normRawLower === stdNormLower) {
         throw new Error(
           `Refusing denied workspace root (home standard folder '${stdDir}'; select a project folder inside it instead). ${retryHint}`
         );
@@ -677,8 +680,8 @@ export function validateAutoBindRoot(rawRoot, options = {}) {
     }
     for (const sub of AUTO_BIND_HOME_DENIED_SUBTREES) {
       if (sub === "appdata" && isInsideOsTmp) continue;
-      const subNorm = normalizeForRootCompare(path.join(homeCanon, sub), platform);
-      if (isSameOrDescendantPath(normCanon, subNorm) || isSameOrDescendantPath(normRaw, subNorm)) {
+      const subNormLower = normalizeForRootCompare(path.join(homeCanon, sub), platform).toLowerCase();
+      if (isSameOrDescendantPath(normCanonLower, subNormLower) || isSameOrDescendantPath(normRawLower, subNormLower)) {
         throw new Error(
           `Refusing denied sensitive/credential directory '${path.basename(canonRoot)}'. ${retryHint}`
         );
@@ -713,7 +716,8 @@ export function validateAutoBindRoot(rawRoot, options = {}) {
     }
   }
   for (const d of deniedSubtrees) {
-    if (isSameOrDescendantPath(normCanon, d) || isSameOrDescendantPath(normRaw, d)) {
+    const dLower = d.toLowerCase();
+    if (isSameOrDescendantPath(normCanonLower, dLower) || isSameOrDescendantPath(normRawLower, dLower)) {
       throw new Error(`Refusing denied OS/system or application data directory. ${retryHint}`);
     }
   }
@@ -829,17 +833,24 @@ export function isBlockedSecretPath(relPath) {
   ) {
     return true;
   }
-  if (ALLOWED_ENV_TEMPLATES.has(base) && !rawBase.includes(":")) {
+  const isEnvTemplate =
+    ALLOWED_ENV_TEMPLATES.has(base) ||
+    base.endsWith(".env.example") ||
+    base.endsWith(".env.sample") ||
+    base.endsWith(".env.template");
+  if (isEnvTemplate && !rawBase.includes(":")) {
     return false;
   }
   if (
     base === ".env" ||
     base.startsWith(".env.") ||
+    base.endsWith(".env") ||
     base === ".envrc" ||
     base === ".npmrc" ||
     base === ".yarnrc" ||
     base === ".yarnrc.yml" ||
     base === ".netrc" ||
+    base === "_netrc" ||
     base === ".pypirc" ||
     base === ".htpasswd" ||
     base === "htpasswd" ||
@@ -1679,7 +1690,9 @@ function evaluateIgnoreLayers(relPath, isDir, layers) {
 
   for (const layer of layers) {
     let localRel = slash;
-    if (layer.baseRel) {
+    if (layer.parentPrefix) {
+      localRel = `${layer.parentPrefix}/${slash}`;
+    } else if (layer.baseRel) {
       const prefix = `${layer.baseRel}/`;
       if (!slash.startsWith(prefix)) {
         continue;
@@ -1741,11 +1754,42 @@ export function scanWorkspace(
   const nextDiskCache = diskCachePath ? new Map() : null;
   let diskCacheDirty = false;
 
-  // Load .git/info/exclude as base layer if present (F7)
+  // Load .git/info/exclude and ancestor .gitignore / .nanovecignore layers up to Git root (H2, F7)
   const rootLayers = [];
-  const gitExcludeRules = parseIgnoreFile(path.join(canonRoot, ".git", "info", "exclude"));
-  if (gitExcludeRules) {
-    rootLayers.push({ baseRel: "", rules: gitExcludeRules, source: "gitignore" });
+  let gitRootDir = null;
+  const ancestorDirs = [];
+  {
+    let cur = canonRoot;
+    while (true) {
+      if (fs.existsSync(path.join(cur, ".git"))) {
+        gitRootDir = cur;
+        break;
+      }
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      ancestorDirs.push(parent);
+      cur = parent;
+    }
+  }
+  if (gitRootDir) {
+    const gitRootPrefix = gitRootDir === canonRoot ? "" : path.relative(gitRootDir, canonRoot).replace(/\\/g, "/");
+    const gitExcludeRules = parseIgnoreFile(path.join(gitRootDir, ".git", "info", "exclude"));
+    if (gitExcludeRules) {
+      rootLayers.push({ baseRel: "", parentPrefix: gitRootPrefix, rules: gitExcludeRules, source: "gitignore" });
+    }
+    // Apply ancestor .gitignore/.nanovecignore from outermost (gitRootDir) down to direct parent of canonRoot
+    const parentsOuterToInner = ancestorDirs.slice().reverse();
+    for (const ancDir of parentsOuterToInner) {
+      const parentPrefix = path.relative(ancDir, canonRoot).replace(/\\/g, "/");
+      const ancGi = parseIgnoreFile(path.join(ancDir, ".gitignore"));
+      if (ancGi) {
+        rootLayers.push({ baseRel: "", parentPrefix, rules: ancGi, source: "gitignore" });
+      }
+      const ancNv = parseIgnoreFile(path.join(ancDir, ".nanovecignore"));
+      if (ancNv) {
+        rootLayers.push({ baseRel: "", parentPrefix, rules: ancNv, source: "nanovecignore" });
+      }
+    }
   }
 
   function walk(absDir, relDir, parentLayers) {

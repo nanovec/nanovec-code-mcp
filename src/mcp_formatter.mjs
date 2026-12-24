@@ -475,16 +475,28 @@ export function formatCodeSearchResult(
     includeIndexState = false,
   } = {}
 ) {
-  if (!raw || typeof raw !== "object") return raw;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Invalid code_search response: expected JSON object.");
+  }
+  if (raw.error) {
+    throw new Error(
+      `code_search returned error: ${typeof raw.error === "string" ? raw.error : JSON.stringify(raw.error)}`
+    );
+  }
+  if (!Array.isArray(raw.hits)) {
+    throw new Error("Invalid code_search response: missing hits array.");
+  }
   const out = {};
   if (raw.query !== undefined) out.query = raw.query;
   if (raw.confidence !== undefined) out.confidence = raw.confidence;
   const shortNote = shortenConfidenceNote(raw.confidence_note);
   if (shortNote) out.confidence_note = shortNote;
   if (raw.total_hits !== undefined) out.total_hits = raw.total_hits;
+  if (raw.cutoff_applied === true) out.cutoff_applied = true;
+  if (typeof raw.dropped_hits === "number" && raw.dropped_hits > 0) out.dropped_hits = raw.dropped_hits;
 
   const isHighConfidence = raw.confidence === "high";
-  const rawHits = Array.isArray(raw.hits) ? raw.hits : [];
+  const rawHits = raw.hits;
   const extraWarnings = [];
   const fieldInjFlag = { detected: false };
 
@@ -620,7 +632,14 @@ export function formatCodeImpactResult(
   raw,
   { metrics = null, targetRoot = "", verbose = false, pathPrefix = "", localBlindSpots = null } = {}
 ) {
-  if (!raw || typeof raw !== "object") return raw;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Invalid code_impact response: expected JSON object.");
+  }
+  if (raw.error) {
+    throw new Error(
+      `code_impact returned error: ${typeof raw.error === "string" ? raw.error : JSON.stringify(raw.error)}`
+    );
+  }
   const out = {};
   const metaInjFlag = { detected: false };
   if (raw.target !== undefined) out.target = sanitizeMetadataField(raw.target, metaInjFlag);
@@ -960,7 +979,17 @@ export function formatMcpToolOutput({
   indexState = null,
   includeIndexState = false,
 }) {
+  if (cloudRes && typeof cloudRes === "object" && !Array.isArray(cloudRes) && cloudRes.error) {
+    throw new Error(
+      `Tool '${toolName}' returned error: ${typeof cloudRes.error === "string" ? cloudRes.error : JSON.stringify(cloudRes.error)}`
+    );
+  }
   const raw = cloudRes && typeof cloudRes === "object" && "result" in cloudRes ? cloudRes.result : cloudRes;
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && raw.error) {
+    throw new Error(
+      `Tool '${toolName}' returned error: ${typeof raw.error === "string" ? raw.error : JSON.stringify(raw.error)}`
+    );
+  }
   const metrics = cloudRes && typeof cloudRes === "object" ? cloudRes.metrics : null;
   const scopePrefix = args?.path_prefix ?? args?.path ?? "";
 

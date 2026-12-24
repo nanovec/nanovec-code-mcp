@@ -76,7 +76,7 @@ Measured with local LLM `Qwen4-35B-A3B-UD-Q5_K_XL` (honest real-world runs compa
 
 ## Why NanoVec
 
-1. **Your limits last longer** — Lean 4-tool default profile (**`~702 tok`** / `2,806 chars` schema in `v0.9.32`) cuts input tokens by **15–30%** across 5 statically typed languages vs. `ripgrep 16.0.0`, and up to **~69–74% total** (**-75.7% to -90.0% median**) on heavy multi-turn exploration smoke tasks.
+1. **Your limits last longer** — Lean 4-tool default profile (**`~746 tok`** / `2,983 chars` schema in `v0.9.34`) cuts input tokens by **15–30%** across 5 statically typed languages vs. `ripgrep 16.0.0`, and up to **~69–74% total** (**-75.7% to -90.0% median**) on heavy multi-turn exploration smoke tasks.
 2. **Find the right code in 1 call** — Search English codebases in **English, Japanese, Chinese, Korean, Spanish, French, German, and more**, and jump straight to the matching functions.
 3. **Static call graphs & pre-edit impact across 14 languages** — One call lists callers, callees, references, and affected test files across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)` (symbol extraction & cross-file call graphs), `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
 
@@ -96,7 +96,7 @@ printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@latest setup --key-std
 
 ## How It Works
 
-- **Default profile (`--profile core`, 4 tools, `~702 tok` schema)** — `code_search(query, top_k=3, path_prefix, lang, kind)`, `code_impact(target, path, receiver, max_hops, verbose)`, `call_graph(symbol, direction, depth, lang, path, max_results, max_chars)`, and local `code_read_range(path, start_line, end_line, force_full)` (with `--root auto`, `root` is also exposed). `code_search` returns ranked locations and a focused top-1 snippet by default, while `grep` remains preferred for simple 1-word literal lookups.
+- **Default profile (`--profile core`, 4 tools, `~746 tok` schema)** — `code_search(query, top_k=3, path_prefix, lang, kind)`, `code_impact(target, path, receiver, max_hops, verbose)`, `call_graph(symbol, direction, depth, lang, path, max_results, max_chars)`, and local `code_read_range(path, start_line, end_line, force_full)` (with `--root auto`, `root` is also exposed). `code_search` returns ranked locations and a focused top-1 snippet by default, while `grep` remains preferred for simple 1-word literal lookups.
 - **Full profile (`--profile full`, 16 tools)** — Adds `code_symbol`, `code_grep`, `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check`, `code_idioms`, `project_memory`, and `workspace_sync`.
 - **Versioning** — `nanovec-mcp` (CLI/npm client package, install with `npx -y nanovec-mcp@latest`) and the cloud analysis engine (`NanoVec Engine`, reported via `/v1/health`) follow independent semantic versions.
 - **Local where it counts** — `code_read_range` and `code_check` run 100% locally and use zero cloud quota.
@@ -139,7 +139,7 @@ args = ["-y", "nanovec-mcp@latest", "--root", "."]
 
 ```json
 {
-  "$schema": "[https://opencode.ai/config.json](https://opencode.ai/config.json)",
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "nanovec-code": {
       "type": "local",
@@ -176,4 +176,4 @@ Visit the [NanoVec MCP listing on Glama](https://glama.ai/mcp/servers/warifudev/
 - **登録不要・1コマンドで月100回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を実行するだけで、MCP設定とAI向けルール追記が完了します（Antigravityは `--client antigravity` または同梱の [Antigravity Plugin](./antigravity-plugin/README.md) に対応）。
 - **料金**: Guest 100回/月（登録不要・10 MB）/ Free 1,000回/月（GitHub・Google認証、クレカ不要・10 MB）/ Pro 10,000回/月 $9/月（50 MB）。
 - **安心のローカル防御 & No Human Access**: `.env` や秘密鍵、トークン類は送信前にローカルでファイル単位で遮断され、`--dry-run` で送信対象を事前確認できます。ソースはサーバーのディスクやログに一切保存されず、運営者も閲覧不可（No Human Access）。メモリ上の索引は60分の無操作または `nanovec-mcp purge` で即時消去されます。
-- **ライセンス**: MIT License ([LICENSE](./LICENSE))
+- **ライセンス**: MIT License ([LICENSE](./LICENSE)) | Repository: https://github.com/nanovec/nanovec-code-mcp
