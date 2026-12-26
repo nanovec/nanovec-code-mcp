@@ -400,7 +400,7 @@ test("formatCodeSearchResult records client_trimmed_hits on budget trimming and 
 test("tools/list schema length is unchanged and public text contains sensor-contract rules without internal algorithm names", () => {
   assert.equal(JSON.stringify(cloudToolDefinitions("core", { autoBindRoot: false })).length, 2983);
   assert.equal(JSON.stringify(cloudToolDefinitions("core", { autoBindRoot: true })).length, 3094);
-  assert.equal(JSON.stringify(cloudToolDefinitions("full", { autoBindRoot: false })).length, 9447);
+  assert.equal(JSON.stringify(cloudToolDefinitions("full", { autoBindRoot: false })).length, 9448);
 
   const readme = fs.readFileSync(new URL("../README.md", import.meta.url), "utf8");
   const pluginAgents = fs.readFileSync(new URL("../antigravity-plugin/rules/AGENTS.md", import.meta.url), "utf8");

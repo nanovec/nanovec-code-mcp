@@ -22,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.38)", () => {
-  assert.equal(PKG_VERSION, "0.9.38");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.39)", () => {
+  assert.equal(PKG_VERSION, "0.9.39");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -3070,8 +3070,46 @@ test("core 4 tools declare readOnlyHint annotations and autoBindRoot adds first-
       assert.equal(pm.annotations.readOnlyHint, false);
       const cc = tools.find((item) => item.name === "code_check");
       assert.equal(cc.annotations.readOnlyHint, false);
+      const ws = tools.find((item) => item.name === "workspace_sync");
+      assert.deepEqual(ws.annotations, {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
     }
   }
+
+  const fullSess = new McpSession({ defaultRoot: process.cwd(), profile: "full" });
+  const toolsListRes = await fullSess.handleRequest({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+  const listedTools = toolsListRes.result.tools;
+  assert.equal(listedTools.length, 16, "expected 16 tools in full profile tools/list");
+  for (const t of listedTools) {
+    assert.ok(t.annotations && typeof t.annotations === "object", `missing annotations on ${t.name}`);
+    for (const key of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"]) {
+      assert.equal(typeof t.annotations[key], "boolean", `expected boolean ${key} on ${t.name}`);
+    }
+    assert.equal(t.annotations.openWorldHint, false, `expected closed-world openWorldHint:false on ${t.name}`);
+    assert.equal(t.annotations.destructiveHint, false, `expected destructiveHint:false on ${t.name}`);
+  }
+  const readOnlyNames = listedTools.filter((t) => t.annotations.readOnlyHint).map((t) => t.name).sort();
+  assert.deepEqual(readOnlyNames, [
+    "call_graph",
+    "code_audit",
+    "code_grep",
+    "code_idioms",
+    "code_impact",
+    "code_outline",
+    "code_read_range",
+    "code_references",
+    "code_search",
+    "code_symbol",
+    "workspace_brief",
+    "workspace_overview",
+    "workspace_tree",
+  ]);
+  const nonReadOnlyNames = listedTools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name).sort();
+  assert.deepEqual(nonReadOnlyNames, ["code_check", "project_memory", "workspace_sync"]);
 
   const autoSess = new McpSession({ defaultRoot: "", profile: "core", autoBindRoot: true });
   const initAuto = await autoSess.handleRequest({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
