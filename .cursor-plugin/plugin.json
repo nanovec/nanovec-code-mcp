@@ -1,0 +1,21 @@
+{
+  "name": "nanovec-code",
+  "version": "0.9.39",
+  "description": "Zero-disk code search, call-graph, and edit-impact MCP server. Trace callers and affected tests before editing, cut wasted context reads, and stop absent-feature searches in 1 call.",
+  "author": {
+    "name": "NanoVec",
+    "email": "support@nanovec.dev"
+  },
+  "homepage": "https://nanovec.dev",
+  "repository": "https://github.com/nanovec/nanovec-code-mcp",
+  "license": "MIT",
+  "keywords": [
+    "code-search",
+    "code-impact",
+    "call-graph",
+    "mcp",
+    "refactoring"
+  ],
+  "logo": "antigravity-plugin/assets/logo.png",
+  "mcpServers": "./mcp.json"
+}
