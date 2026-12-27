@@ -4,7 +4,7 @@
   <a href="https://www.npmjs.com/package/nanovec-mcp"><img src="https://img.shields.io/npm/v/nanovec-mcp?color=10B981&label=npm" alt="npm version" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D18-38BDF8" alt="Node.js 18+" /></a>
   <a href="./package.json"><img src="https://img.shields.io/badge/dependencies-0-10B981" alt="Zero Dependencies" /></a>
-  <a href="#why-nanovec"><img src="https://img.shields.io/badge/languages-14-A78BFA" alt="14 Languages" /></a>
+  <a href="#why-nanovec"><img src="https://img.shields.io/badge/languages-15-A78BFA" alt="15 Languages" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
   <a href="https://glama.ai/mcp/servers/nanovec/nanovec-code-mcp"><img src="https://glama.ai/mcp/servers/nanovec/nanovec-code-mcp/badges/score.svg" alt="Glama MCP Score" /></a>
 </p>
@@ -78,7 +78,7 @@ Measured with local LLM `Qwen4-35B-A3B-UD-Q5_K_XL` (honest real-world runs compa
 
 1. **Your limits last longer** — Lean 4-tool default profile (**`~746 tok`** / `2,983 chars` schema in `v0.9.38`) cuts input tokens by **15–30%** across 5 statically typed languages vs. `ripgrep 16.0.0`, and up to **~69–74% total** (**-75.7% to -90.0% median**) on heavy multi-turn exploration smoke tasks.
 2. **Find the right code in 1 call** — Search English codebases in **English, Japanese, Chinese, Korean, Spanish, French, German, and more**, and jump straight to the matching functions.
-3. **Static call graphs & pre-edit impact across 14 languages** — One call lists callers, callees, references, and affected test files across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)` (symbol extraction & cross-file call graphs), `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
+3. **Static call graphs & pre-edit impact across 15 languages** — One call lists callers, callees, references, and affected test files across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)` (symbol extraction & cross-file call graphs), `Blood (.blood)`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
 
 ## Pricing
 
@@ -172,7 +172,7 @@ Visit the [NanoVec MCP listing on Glama](https://glama.ai/mcp/servers/nanovec/na
 
 ## 日本語サマリー
 
-- **特長**: Claude Code / Cursor / Codex / OpenCode / Antigravity の入力トークン消費を抑え、上限を長持ちさせるゼロディスク Call-Graph MCP です。最新の静的型付け 5 言語ベンチマーク（TypeScript / Rust / C# / Go / Rattle）では `ripgrep 16.0.0` に対し入力トークンを **15〜30% 削減**（大規模探索スモーク 6 タスク検証 `celery` / `prometheus` / `vite` では **550Bモデルで入力トークン -74.1%（中央値 -75.7%）・Zero-Miss 精度 20% → 80%（1/5 → 4/5、4.0倍）**、**35Bローカルモデルで入力トークン -69.4%（中央値 -90.0%）・精度 40% → 80%（2/5 → 4/5、2.0倍）**、詳細：[Zenn 記事](https://zenn.dev/warifu_dev/articles/1e7748eeaea487)）を記録しています。Docker / GPU 不要、依存ゼロ、4ツール標準構成（`~746 tok`）で **Rattle (`.rt`) を含む 14 言語**に対応します。
+- **特長**: Claude Code / Cursor / Codex / OpenCode / Antigravity の入力トークン消費を抑え、上限を長持ちさせるゼロディスク Call-Graph MCP です。最新の静的型付け 5 言語ベンチマーク（TypeScript / Rust / C# / Go / Rattle）では `ripgrep 16.0.0` に対し入力トークンを **15〜30% 削減**（大規模探索スモーク 6 タスク検証 `celery` / `prometheus` / `vite` では **550Bモデルで入力トークン -74.1%（中央値 -75.7%）・Zero-Miss 精度 20% → 80%（1/5 → 4/5、4.0倍）**、**35Bローカルモデルで入力トークン -69.4%（中央値 -90.0%）・精度 40% → 80%（2/5 → 4/5、2.0倍）**、詳細：[Zenn 記事](https://zenn.dev/warifu_dev/articles/1e7748eeaea487)）を記録しています。Docker / GPU 不要、依存ゼロ、4ツール標準構成（`~746 tok`）で **Rattle (`.rt`)・Blood (`.blood`) を含む 15 言語**に対応します。
 - **登録不要・1コマンドで月100回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を実行するだけで、MCP設定とAI向けルール追記が完了します（Antigravityは `--client antigravity` または同梱の [Antigravity Plugin](./antigravity-plugin/README.md) に対応）。
 - **料金**: Guest 100回/月（登録不要・10 MB）/ Free 1,000回/月（GitHub・Google認証、クレカ不要・10 MB）/ Pro 10,000回/月 $9/月（50 MB）。
 - **安心のローカル防御 & No Human Access**: `.env` や秘密鍵、トークン類は送信前にローカルでファイル単位で遮断されます（ネットワーク機器 CLI 設定を含め**ベストエフォートであり完全保証ではない**ため、`--dry-run` と `.nanovecignore` での事前確認を推奨します）。ソースはサーバーのディスクやログに一切保存されず、運営者も閲覧不可（No Human Access）。メモリ上の索引は60分の無操作または `nanovec-mcp purge` で即時消去されます。

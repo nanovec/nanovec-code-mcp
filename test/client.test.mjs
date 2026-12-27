@@ -22,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.39)", () => {
-  assert.equal(PKG_VERSION, "0.9.39");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.40)", () => {
+  assert.equal(PKG_VERSION, "0.9.40");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,
@@ -141,6 +141,75 @@ test("scanner supports Rattle (.rt) source path allowlist, hardcoded secret dete
     assert.ok(!scanned.files.has("compiler/parser_test.rt"), "_test.rt file with secret literal should still be excluded from upload");
     assert.equal(scanned.blockedProductionFiles.length, 1, "only non-test leak.rt should be flagged as blockedProductionFiles");
     assert.equal(scanned.blockedProductionFiles[0].path, "compiler/leak.rt");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("scanner supports Blood (.blood) source path allowlist, hardcoded secret detection, test classification, and --dry-run", () => {
+  assert.equal(isBlockedSecretPath("compiler/credentials.blood"), false);
+  assert.equal(isBlockedSecretPath("compiler/token.blood"), false);
+  assert.equal(isBlockedSecretPath("compiler/parser_test.blood"), false);
+  assert.equal(isBlockedSecretPath("compiler/lexer.test.blood"), false);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nv-blood-scan-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "compiler"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "compiler/credentials.blood"),
+      "fn verify_token(tok: &str) -> bool {\n    tok.len() > 0\n}\n"
+    );
+    fs.writeFileSync(
+      path.join(tmp, "compiler/leak.blood"),
+      'const API_SECRET = "x9K2mP7qR4vW8nL3zB6cF1hJ5tY0dA9e";\n'
+    );
+    fs.writeFileSync(
+      path.join(tmp, "compiler/parser_test.blood"),
+      'const API_SECRET = "x9K2mP7qR4vW8nL3zB6cF1hJ5tY0dA9e";\n'
+    );
+    fs.writeFileSync(
+      path.join(tmp, "compiler/lexer.test.blood"),
+      'const API_SECRET = "x9K2mP7qR4vW8nL3zB6cF1hJ5tY0dA9e";\n'
+    );
+    fs.writeFileSync(
+      path.join(tmp, "compiler/clean_test.blood"),
+      "fn test_ok() -> bool { true }\n"
+    );
+    fs.writeFileSync(
+      path.join(tmp, "compiler/clean.test.blood"),
+      "fn test_dot_ok() -> bool { true }\n"
+    );
+
+    const scanned = scanWorkspace(tmp);
+    assert.ok(scanned.files.has("compiler/credentials.blood"), "clean .blood file should be scanned");
+    assert.ok(scanned.files.has("compiler/clean_test.blood"), "clean _test.blood file should be scanned");
+    assert.ok(scanned.files.has("compiler/clean.test.blood"), "clean .test.blood file should be scanned");
+    assert.equal(scanned.skippedByReason.binary, 0, ".blood files should not be treated as binary");
+    assert.equal(scanned.testFixtureCount, 2, "both _test.blood and .test.blood should be classified as test files");
+    assert.ok(!scanned.files.has("compiler/leak.blood"), ".blood file with hardcoded secret should be excluded");
+    assert.ok(!scanned.files.has("compiler/parser_test.blood"), "_test.blood file with secret literal should still be excluded from upload");
+    assert.ok(!scanned.files.has("compiler/lexer.test.blood"), ".test.blood file with secret literal should still be excluded from upload");
+    assert.equal(scanned.blockedProductionFiles.length, 1, "only non-test leak.blood should be flagged as blockedProductionFiles");
+    assert.equal(scanned.blockedProductionFiles[0].path, "compiler/leak.blood");
+
+    const binPath = new URL("../bin/nanovec-mcp.mjs", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+    const dryText = execFileSync(process.execPath, [binPath, "--dry-run", "--root", tmp], {
+      encoding: "utf8",
+    });
+    assert.match(dryText, /compiler\/credentials\.blood/, "--dry-run text output should list clean .blood file");
+    assert.match(dryText, /compiler\/clean_test\.blood/, "--dry-run text output should list clean _test.blood file");
+    assert.match(dryText, /compiler\/clean\.test\.blood/, "--dry-run text output should list clean .test.blood file");
+    assert.doesNotMatch(dryText, /Would sync\s*:\s*0 files/, "--dry-run should include .blood files");
+
+    const dryJson = JSON.parse(
+      execFileSync(process.execPath, [binPath, "--dry-run", "--root", tmp, "--json"], {
+        encoding: "utf8",
+      })
+    );
+    const syncedPaths = dryJson.files.map((f) => f.path);
+    assert.ok(syncedPaths.includes("compiler/credentials.blood"), "--dry-run --json should include .blood file");
+    assert.ok(syncedPaths.includes("compiler/clean_test.blood"), "--dry-run --json should include _test.blood file");
+    assert.ok(syncedPaths.includes("compiler/clean.test.blood"), "--dry-run --json should include .test.blood file");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

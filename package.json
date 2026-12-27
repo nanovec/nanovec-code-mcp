@@ -1,8 +1,8 @@
 {
   "name": "nanovec-mcp",
   "mcpName": "io.github.nanovec/nanovec-mcp",
-  "version": "0.9.39",
-  "description": "Zero-dependency MCP client for NanoVec Code Cloud — 14 programming languages (including Rattle .rt), multilingual code search, call graphs, and pre-edit impact analysis (4-tool core, 100 free guest calls/mo)",
+  "version": "0.9.40",
+  "description": "Zero-dependency MCP client for NanoVec Code Cloud — 15 programming languages (including Rattle .rt & Blood .blood), multilingual code search, call graphs, and pre-edit impact analysis (4-tool core, 100 free guest calls/mo)",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -42,6 +42,7 @@
     "golang",
     "rust",
     "rattle",
+    "blood",
     "java",
     "csharp",
     "antigravity",

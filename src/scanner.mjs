@@ -7,7 +7,7 @@ const MAX_FILE_BYTES = 512 * 1024;
 // IMPORTANT: Bump SCANNER_VERSION whenever secret-detection rules, blocked paths,
 // or file-inclusion filters change so stale disk/in-process scan caches are invalidated
 // and previously cached "safe" files are re-scanned under the new rules.
-export const SCANNER_VERSION = 10;
+export const SCANNER_VERSION = 11;
 const SKIP_DIRS = new Set([
   ".git",
   ".hg",
@@ -48,7 +48,7 @@ const SCRIPT_SECRET_EXTS = new Set([
   ".sh", ".bash", ".zsh", ".ps1", ".py", ".rb", ".php", ".envrc",
 ]);
 const CODE_HARDCODED_SECRET_EXTS = new Set([
-  ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".go", ".rs", ".rt", ".java", ".cs", ".kt", ".kts", ".swift",
+  ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".go", ".rs", ".rt", ".blood", ".java", ".cs", ".kt", ".kts", ".swift",
   ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx",
 ]);
 const C_CPP_EXTS = new Set([".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx"]);
@@ -800,7 +800,7 @@ export function computeWorkspaceId(canonRoot) {
 }
 
 const SOURCE_CODE_EXTS_FOR_PATH_ALLOW = new Set([
-  ".go", ".rs", ".rt", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".java",
+  ".go", ".rs", ".rt", ".blood", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".java",
   ".cs", ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx", ".php", ".rb", ".kt", ".kts", ".swift",
 ]);
 
@@ -828,6 +828,8 @@ function isTestOrFixtureRelPath(relPath) {
     base.endsWith(".spec.js") ||
     base.endsWith("_test.rs") ||
     base.endsWith("_test.rt") ||
+    base.endsWith("_test.blood") ||
+    base.endsWith(".test.blood") ||
     base.endsWith("_test.py") ||
     (base.startsWith("test_") && base.endsWith(".py")) ||
     base.endsWith("_spec.rb")

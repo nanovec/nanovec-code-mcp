@@ -9,7 +9,7 @@ import { MAX_AUTO_BOUND_ROOTS, validateAutoBindRoot } from "./scanner.mjs";
 const PKG_JSON = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 );
-export const CLIENT_VERSION = String(PKG_JSON.version || "0.9.39");
+export const CLIENT_VERSION = String(PKG_JSON.version || "0.9.40");
 const MCP_PROTOCOL_VERSION = "2024-11-05";
 export const SKILL_RESOURCE_URI = "skill://nanovec-code-navigator/SKILL.md";
 const SKILL_MD_URL = new URL("../skill/SKILL.md", import.meta.url);
@@ -121,7 +121,7 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
     },
     {
       name: "code_search",
-      description: "Start here before grep/find for concept, cross-cutting, or multilingual code exploration. Fast multilingual (EN/JA/ZH/KO & more) codebase search across 14 programming languages returning symbol locations, top-1 match snippet, and line ranges (default top_k: 3).",
+      description: "Start here before grep/find for concept, cross-cutting, or multilingual code exploration. Fast multilingual (EN/JA/ZH/KO & more) codebase search across 15 programming languages returning symbol locations, top-1 match snippet, and line ranges (default top_k: 3).",
       inputSchema: {
         type: "object",
         required: ["query"],
@@ -373,7 +373,7 @@ export function cloudToolDefinitions(profile = "core", { autoBindRoot = false } 
     }
     return {
       name: "code_search",
-      description: "Start here before grep/find for concept, cross-cutting, or multilingual code exploration. Multilingual codebase search across 14 languages returning symbol locations and top-1 snippet (default top_k: 3).",
+      description: "Start here before grep/find for concept, cross-cutting, or multilingual code exploration. Multilingual codebase search across 15 languages returning symbol locations and top-1 snippet (default top_k: 3).",
       inputSchema: {
         type: "object",
         required: ["query"],
