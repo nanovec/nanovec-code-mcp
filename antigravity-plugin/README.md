@@ -39,5 +39,5 @@ turns on grep loops and whole-file reads.
 
 ## Requirements
 
-- Node.js 18+ (for `npx`). No Docker, no GPU. On Windows, run setup in
+- Node.js 18+ (for `npx`). No Docker required. On Windows, run setup in
   Command Prompt or Git Bash if PowerShell blocks `npx`.
