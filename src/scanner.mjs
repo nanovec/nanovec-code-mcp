@@ -2,12 +2,18 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  redactSecretsInText,
+  scanTextForSecrets,
+} from "./nanovec_secret_guard.mjs";
 
 const MAX_FILE_BYTES = 512 * 1024;
 // IMPORTANT: Bump SCANNER_VERSION whenever secret-detection rules, blocked paths,
 // or file-inclusion filters change so stale disk/in-process scan caches are invalidated
 // and previously cached "safe" files are re-scanned under the new rules.
-export const SCANNER_VERSION = 11;
+export const SCANNER_VERSION = 12;
+export const STAGE2_WARN_THRESHOLD = 0.55;
+export const STAGE2_REDACT_THRESHOLD = 0.85;
 const SKIP_DIRS = new Set([
   ".git",
   ".hg",
@@ -1437,7 +1443,48 @@ export function detectSecretContent(text, relPath = "") {
   return null;
 }
 
-export function readUploadFileContent(absPath, relPath, canonRoot = "") {
+export function applyStage2SecretGuard(
+  text,
+  relPath = "",
+  {
+    strictSecrets = process.env.NANOVEC_STRICT_SECRETS === "1",
+    warnThreshold = STAGE2_WARN_THRESHOLD,
+    redactThreshold = undefined,
+  } = {}
+) {
+  const effectiveStrict = Boolean(strictSecrets);
+  const effectiveRedactThreshold =
+    typeof redactThreshold === "number"
+      ? redactThreshold
+      : effectiveStrict
+        ? warnThreshold
+        : STAGE2_REDACT_THRESHOLD;
+  if (!text) {
+    return { text: text || "", redactedCount: 0, findings: [] };
+  }
+  const findings = scanTextForSecrets(text, relPath, {
+    warnThreshold,
+    blockThreshold: effectiveRedactThreshold,
+  });
+  const shouldRedact =
+    findings.some((f) => f.severity === "block") || effectiveRedactThreshold < warnThreshold;
+  if (!shouldRedact) {
+    return { text, redactedCount: 0, findings };
+  }
+  const redacted = redactSecretsInText(text, relPath, {
+    redactThreshold: effectiveRedactThreshold,
+  });
+  if (redacted.redactedCount === 0) {
+    return { text, redactedCount: 0, findings };
+  }
+  return {
+    text: redacted.text,
+    redactedCount: redacted.redactedCount,
+    findings,
+  };
+}
+
+export function readUploadFileContent(absPath, relPath, canonRoot = "", options = {}) {
   try {
     if (fs.lstatSync(absPath).isSymbolicLink()) {
       throw new Error(`Refusing symlink upload candidate: ${relPath}`);
@@ -1462,7 +1509,8 @@ export function readUploadFileContent(absPath, relPath, canonRoot = "") {
   if (contentSecretReason) {
     throw new Error(`Refusing secret content upload (${contentSecretReason}): ${relPath}`);
   }
-  return text;
+  const stage2 = applyStage2SecretGuard(text, relPath, options);
+  return stage2.text;
 }
 
 export function clearDiskScanCache(workspaceId) {
@@ -1574,7 +1622,7 @@ function releaseScanLock(lockHandle) {
   }
 }
 
-function loadDiskScanCache(cachePath, canonRoot) {
+function loadDiskScanCache(cachePath, canonRoot, stage2Mode = "default") {
   if (!cachePath) return new Map();
   try {
     const raw = fs.readFileSync(cachePath, "utf8");
@@ -1583,6 +1631,7 @@ function loadDiskScanCache(cachePath, canonRoot) {
       !parsed ||
       parsed.ver !== 1 ||
       parsed.scanner_version !== SCANNER_VERSION ||
+      parsed.stage2_mode !== stage2Mode ||
       parsed.root !== canonRoot ||
       typeof parsed.files !== "object"
     ) {
@@ -1600,7 +1649,7 @@ function loadDiskScanCache(cachePath, canonRoot) {
   }
 }
 
-function saveDiskScanCache(cachePath, canonRoot, diskMap) {
+function saveDiskScanCache(cachePath, canonRoot, diskMap, stage2Mode = "default") {
   if (!cachePath) return;
   try {
     const filesObj = Object.create(null);
@@ -1610,6 +1659,7 @@ function saveDiskScanCache(cachePath, canonRoot, diskMap) {
     const payload = JSON.stringify({
       ver: 1,
       scanner_version: SCANNER_VERSION,
+      stage2_mode: stage2Mode,
       root: canonRoot,
       files: filesObj,
     });
@@ -1789,8 +1839,11 @@ export function scanWorkspace(
     retainFreshContent = false,
     maxWorkspaceFiles = 0,
     maxWorkspaceBytes = 0,
+    strictSecrets = process.env.NANOVEC_STRICT_SECRETS === "1",
   } = {}
 ) {
+  const effectiveStrictSecrets = Boolean(strictSecrets);
+  const stage2Mode = effectiveStrictSecrets ? "strict" : "default";
   const canonRoot = fs.realpathSync(rootDir);
   assertSafeWorkspaceRoot(canonRoot);
   const workspaceId = computeWorkspaceId(canonRoot);
@@ -1816,10 +1869,31 @@ export function scanWorkspace(
   const skippedDefaultDirs = [];
   const gitignoreSkippedPaths = [];
   const nonUtf8Files = [];
+  const stage2RedactedFiles = [];
+  const stage2Findings = [];
+  let stage2RedactedCount = 0;
   let totalBytes = 0;
 
+  function recordStage2Meta(rel, redactedCount, findings) {
+    if (redactedCount > 0) {
+      stage2RedactedCount += redactedCount;
+      stage2RedactedFiles.push({ path: rel, redactedCount });
+    }
+    if (Array.isArray(findings) && findings.length > 0) {
+      for (const f of findings) {
+        stage2Findings.push({
+          path: rel,
+          line: f.line,
+          score: f.score,
+          severity: f.severity,
+          maskedToken: f.maskedToken,
+        });
+      }
+    }
+  }
+
   try {
-  const diskCache = diskCachePath ? loadDiskScanCache(diskCachePath, canonRoot) : new Map();
+  const diskCache = diskCachePath ? loadDiskScanCache(diskCachePath, canonRoot, stage2Mode) : new Map();
   const nextDiskCache = diskCachePath ? new Map() : null;
   let diskCacheDirty = false;
 
@@ -1968,11 +2042,12 @@ export function scanWorkspace(
         continue;
       }
 
-      // Fast path 1: reuse in-process cached scan result when mtimeMs, size, & scannerVersion are unchanged
+      // Fast path 1: reuse in-process cached scan result when mtimeMs, size, scannerVersion, & stage2Mode are unchanged
       const cached = statCache?.get(abs);
       if (
         cached &&
         cached.scannerVersion === SCANNER_VERSION &&
+        cached.stage2Mode === stage2Mode &&
         cached.mtimeMs === st.mtimeMs &&
         cached.size === st.size &&
         (lazyContent || cached.skipReason !== null || cached.content !== null)
@@ -1999,32 +2074,40 @@ export function scanWorkspace(
           });
           continue;
         }
+        const cachedRedactedCount = cached.redactedCount || 0;
+        const cachedFindings = Array.isArray(cached.stage2Findings) ? cached.stage2Findings : [];
         manifest[rel] = cached.sha256;
         totalBytes += cached.bytes;
+        recordStage2Meta(rel, cachedRedactedCount, cachedFindings);
         files.set(rel, {
           abs,
           content: cached.content,
           bytes: cached.bytes,
           sha256: cached.sha256,
+          redactedCount: cachedRedactedCount,
         });
-        nextDiskCache?.set(rel, { m: st.mtimeMs, z: st.size, h: cached.sha256 });
+        const nextRec = { m: st.mtimeMs, z: st.size, h: cached.sha256 };
+        if (cached.bytes !== st.size) nextRec.b = cached.bytes;
+        if (cachedRedactedCount > 0) nextRec.r = cachedRedactedCount;
+        if (cachedFindings.length > 0) nextRec.f = cachedFindings;
+        nextDiskCache?.set(rel, nextRec);
         continue;
       }
 
-      // Fast path 2: cross-process metadata-only cache (never stores source text or secrets)
+      // Fast path 2: cross-process metadata-only cache (never stores source text or raw secrets)
       const diskCached = diskCache.get(rel);
       if (diskCached && diskCached.m === st.mtimeMs && diskCached.z === st.size) {
         if (diskCached.s === "binary") {
           skippedByReason.binary += 1;
           nextDiskCache?.set(rel, diskCached);
-          statCache?.set(abs, { scannerVersion: SCANNER_VERSION, mtimeMs: st.mtimeMs, size: st.size, skipReason: "binary" });
+          statCache?.set(abs, { scannerVersion: SCANNER_VERSION, stage2Mode, mtimeMs: st.mtimeMs, size: st.size, skipReason: "binary" });
           continue;
         }
         if (diskCached.s === "non_utf8") {
           skippedByReason.non_utf8 += 1;
           nonUtf8Files.push(rel);
           nextDiskCache?.set(rel, diskCached);
-          statCache?.set(abs, { scannerVersion: SCANNER_VERSION, mtimeMs: st.mtimeMs, size: st.size, skipReason: "non_utf8" });
+          statCache?.set(abs, { scannerVersion: SCANNER_VERSION, stage2Mode, mtimeMs: st.mtimeMs, size: st.size, skipReason: "non_utf8" });
           continue;
         }
         if (diskCached.s === "secret_content") {
@@ -2034,6 +2117,7 @@ export function scanWorkspace(
           nextDiskCache?.set(rel, diskCached);
           statCache?.set(abs, {
             scannerVersion: SCANNER_VERSION,
+            stage2Mode,
             mtimeMs: st.mtimeMs,
             size: st.size,
             skipReason: "secret_content",
@@ -2042,23 +2126,29 @@ export function scanWorkspace(
           continue;
         }
         if (typeof diskCached.h === "string") {
+          const entryBytes = typeof diskCached.b === "number" ? diskCached.b : st.size;
+          const entryRedactedCount = Number(diskCached.r || 0);
+          const entryFindings = Array.isArray(diskCached.f) ? diskCached.f : [];
           manifest[rel] = diskCached.h;
-          totalBytes += st.size;
+          totalBytes += entryBytes;
+          recordStage2Meta(rel, entryRedactedCount, entryFindings);
           let entry;
           if (lazyContent) {
             entry = {
               abs,
               content: null,
-              bytes: st.size,
+              bytes: entryBytes,
               sha256: diskCached.h,
+              redactedCount: entryRedactedCount,
             };
           } else {
             let loaded = false;
             let cachedContent = null;
             entry = {
               abs,
-              bytes: st.size,
+              bytes: entryBytes,
               sha256: diskCached.h,
+              redactedCount: entryRedactedCount,
             };
             Object.defineProperty(entry, "content", {
               enumerable: true,
@@ -2066,7 +2156,9 @@ export function scanWorkspace(
               get() {
                 if (!loaded) {
                   loaded = true;
-                  cachedContent = readUploadFileContent(abs, rel, canonRoot);
+                  cachedContent = readUploadFileContent(abs, rel, canonRoot, {
+                    strictSecrets: effectiveStrictSecrets,
+                  });
                 }
                 return cachedContent;
               },
@@ -2076,13 +2168,16 @@ export function scanWorkspace(
           nextDiskCache?.set(rel, diskCached);
           statCache?.set(abs, {
             scannerVersion: SCANNER_VERSION,
+            stage2Mode,
             mtimeMs: st.mtimeMs,
             size: st.size,
             skipReason: null,
             abs,
             content: null,
-            bytes: st.size,
+            bytes: entryBytes,
             sha256: diskCached.h,
+            redactedCount: entryRedactedCount,
+            stage2Findings: entryFindings,
           });
           continue;
         }
@@ -2096,7 +2191,7 @@ export function scanWorkspace(
       }
       if (buf.includes(0)) {
         skippedByReason.binary += 1;
-        statCache?.set(abs, { scannerVersion: SCANNER_VERSION, mtimeMs: st.mtimeMs, size: st.size, skipReason: "binary" });
+        statCache?.set(abs, { scannerVersion: SCANNER_VERSION, stage2Mode, mtimeMs: st.mtimeMs, size: st.size, skipReason: "binary" });
         nextDiskCache?.set(rel, { m: st.mtimeMs, z: st.size, s: "binary" });
         diskCacheDirty = true;
         continue;
@@ -2108,7 +2203,7 @@ export function scanWorkspace(
       } catch {
         skippedByReason.non_utf8 += 1;
         nonUtf8Files.push(rel);
-        statCache?.set(abs, { scannerVersion: SCANNER_VERSION, mtimeMs: st.mtimeMs, size: st.size, skipReason: "non_utf8" });
+        statCache?.set(abs, { scannerVersion: SCANNER_VERSION, stage2Mode, mtimeMs: st.mtimeMs, size: st.size, skipReason: "non_utf8" });
         nextDiskCache?.set(rel, { m: st.mtimeMs, z: st.size, s: "non_utf8" });
         diskCacheDirty = true;
         continue;
@@ -2120,6 +2215,7 @@ export function scanWorkspace(
         blockedSecretFiles.push({ path: rel, reason: `secret_content:${contentSecretReason}` });
         statCache?.set(abs, {
           scannerVersion: SCANNER_VERSION,
+          stage2Mode,
           mtimeMs: st.mtimeMs,
           size: st.size,
           skipReason: "secret_content",
@@ -2135,27 +2231,42 @@ export function scanWorkspace(
         continue;
       }
 
-      const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+      // Stage 2: 160B i8 micro-MLP complementary filter (token-level redaction only; never drops whole file)
+      const stage2 = applyStage2SecretGuard(text, rel, {
+        strictSecrets: effectiveStrictSecrets,
+      });
+      const finalText = stage2.text;
+      const finalBuf = stage2.redactedCount > 0 ? Buffer.from(finalText, "utf8") : buf;
+      const sha256 = crypto.createHash("sha256").update(finalBuf).digest("hex");
       manifest[rel] = sha256;
-      totalBytes += buf.length;
+      totalBytes += finalBuf.length;
+      recordStage2Meta(rel, stage2.redactedCount, stage2.findings);
       const entry = {
         abs,
-        content: lazyContent && !retainFreshContent ? null : text,
-        bytes: buf.length,
+        content: lazyContent && !retainFreshContent ? null : finalText,
+        bytes: finalBuf.length,
         sha256,
+        redactedCount: stage2.redactedCount,
       };
       files.set(rel, entry);
-      nextDiskCache?.set(rel, { m: st.mtimeMs, z: st.size, h: sha256 });
+      const diskRec = { m: st.mtimeMs, z: st.size, h: sha256 };
+      if (finalBuf.length !== st.size) diskRec.b = finalBuf.length;
+      if (stage2.redactedCount > 0) diskRec.r = stage2.redactedCount;
+      if (stage2.findings.length > 0) diskRec.f = stage2.findings;
+      nextDiskCache?.set(rel, diskRec);
       diskCacheDirty = true;
       statCache?.set(abs, {
         scannerVersion: SCANNER_VERSION,
+        stage2Mode,
         mtimeMs: st.mtimeMs,
         size: st.size,
         skipReason: null,
         abs,
-        content: lazyContent ? null : text,
-        bytes: buf.length,
+        content: lazyContent ? null : finalText,
+        bytes: finalBuf.length,
         sha256,
+        redactedCount: stage2.redactedCount,
+        stage2Findings: stage2.findings,
       });
     }
   }
@@ -2163,7 +2274,7 @@ export function scanWorkspace(
   walk(canonRoot, "", rootLayers);
   if (diskCachePath && nextDiskCache) {
     if (diskCacheDirty || nextDiskCache.size !== diskCache.size) {
-      saveDiskScanCache(diskCachePath, canonRoot, nextDiskCache);
+      saveDiskScanCache(diskCachePath, canonRoot, nextDiskCache, stage2Mode);
     }
   }
   } finally {
@@ -2206,5 +2317,9 @@ export function scanWorkspace(
     localBlindSpots,
     testFixtureCount,
     testFixtureRatio,
+    stage2RedactedFiles,
+    stage2RedactedCount,
+    stage2Findings,
+    strictSecrets: effectiveStrictSecrets,
   };
 }

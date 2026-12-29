@@ -121,10 +121,12 @@ export class CloudClient {
     sessionTtlMs = DEFAULT_SESSION_TTL_MS,
     circuitFailureThreshold = DEFAULT_CIRCUIT_THRESHOLD,
     circuitCooldownMs = DEFAULT_CIRCUIT_COOLDOWN_MS,
+    strictSecrets = process.env.NANOVEC_STRICT_SECRETS === "1",
     nowFn = () => Date.now(),
   }) {
     this.apiUrl = validateApiUrl(apiUrl || DEFAULT_API_URL);
     this.apiKey = String(apiKey || "").trim();
+    this.strictSecrets = Boolean(strictSecrets);
     this.profile = String(profile || "unknown").trim().toLowerCase() === "full"
       ? "full"
       : String(profile || "unknown").trim().toLowerCase() === "core"
@@ -422,6 +424,7 @@ export class CloudClient {
       statCache,
       lazyContent: true,
       retainFreshContent: true,
+      strictSecrets: this.strictSecrets,
     });
     const scanMs = Date.now() - scanStartMs;
     const fpStartMs = Date.now();
@@ -432,6 +435,7 @@ export class CloudClient {
       skippedSecrets: scanned.skippedSecrets,
       skippedSecretContents: scanned.skippedByReason?.secret_content || 0,
       blockedProdSecretFiles: scanned.blockedProductionFiles?.length || 0,
+      stage2RedactedTokens: scanned.stage2RedactedCount || 0,
     });
     this.localWorkspaceState.set(workspaceId, {
       root: canon,
@@ -458,6 +462,7 @@ export class CloudClient {
         skipped_secrets: scanned.skippedSecrets,
         skipped_secret_contents: scanned.skippedByReason?.secret_content || 0,
         blocked_prod_secret_files: scanned.blockedProductionFiles?.length || 0,
+        stage2_redacted_tokens: scanned.stage2RedactedCount || 0,
       };
     }
 
@@ -507,6 +512,7 @@ export class CloudClient {
         skipped_secrets: scanned.skippedSecrets,
         skipped_secret_contents: scanned.skippedByReason?.secret_content || 0,
         blocked_prod_secret_files: scanned.blockedProductionFiles?.length || 0,
+        stage2_redacted_tokens: scanned.stage2RedactedCount || 0,
       };
     }
 
@@ -517,7 +523,9 @@ export class CloudClient {
     for (const rel of needUpload) {
       const entry = scanned.files.get(rel);
       if (!entry) continue;
-      const content = entry.content !== null ? entry.content : readUploadFileContent(entry.abs, rel, canon);
+      const content = entry.content !== null
+        ? entry.content
+        : readUploadFileContent(entry.abs, rel, canon, { strictSecrets: this.strictSecrets });
       if (current.length > 0 && (currentBytes + entry.bytes > MAX_BATCH_BYTES || current.length >= MAX_BATCH_FILES)) {
         batches.push(current);
         current = [];
@@ -584,6 +592,7 @@ export class CloudClient {
       skipped_secrets: scanned.skippedSecrets,
       skipped_secret_contents: scanned.skippedByReason?.secret_content || 0,
       blocked_prod_secret_files: scanned.blockedProductionFiles?.length || 0,
+      stage2_redacted_tokens: scanned.stage2RedactedCount || 0,
       uploaded_files: needUpload.length,
       deleted_files: toDelete.length,
       sync: lastUploadResp?.sync || null,

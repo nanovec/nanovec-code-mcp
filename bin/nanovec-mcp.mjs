@@ -17,8 +17,8 @@ function printHelp() {
       "",
       "Usage:",
       "  nanovec-mcp setup [--root DIR] [--client auto|claude|cursor|opencode|codex|antigravity|all] [--key KEY | --key-stdin] [--floating | --pin] [--dry-run]",
-      "  nanovec-mcp [--root DIR] [--profile core|full] [--api-url URL] [--api-key KEY] [--allow-external-roots]",
-      "  nanovec-mcp --dry-run [--root DIR] [--json]",
+      "  nanovec-mcp [--root DIR] [--profile core|full] [--api-url URL] [--api-key KEY] [--allow-external-roots] [--strict-secrets]",
+      "  nanovec-mcp --dry-run [--root DIR] [--strict-secrets] [--json]",
       "  nanovec-mcp init-rules [--root DIR] [--target auto|agents|claude|cursor|all] [--dry-run]",
       "  nanovec-mcp stats [--api-url URL] [--api-key KEY] [--json]",
       "  nanovec-mcp purge [--root DIR] [--api-url URL] [--api-key KEY] [--json]",
@@ -31,6 +31,7 @@ function printHelp() {
       "  --pin                   For setup: pin the exact current version (nanovec-mcp@X.Y.Z) instead of @stable",
       "  --key-stdin             For setup: read API key from piped stdin (avoids shell history exposure)",
       "  --allow-external-roots  Allow tool arguments.root outside the configured --root boundary",
+      "  --strict-secrets        Redact warn-tier Stage 2 secret candidates (or set NANOVEC_STRICT_SECRETS=1)",
       "  --dry-run               Preview actions/files with 0 writes and 0 network calls",
       "  --target TARGET         For init-rules: auto (default), agents, claude, cursor, or all",
       "  --api-url URL           Cloud endpoint URL (default: NANOVEC_API_URL or built-in endpoint; saved credentials apply only to default endpoint)",
@@ -79,6 +80,7 @@ export function parseArgs(
   let floating = false;
   let pin = false;
   let allowExternalRoots = false;
+  let strictSecrets = env.NANOVEC_STRICT_SECRETS === "1";
   let dryRun = false;
   let jsonOut = false;
   let target = "auto";
@@ -132,6 +134,8 @@ export function parseArgs(
       pin = true;
     } else if (flag === "--allow-external-roots") {
       allowExternalRoots = true;
+    } else if (flag === "--strict-secrets") {
+      strictSecrets = true;
     } else if (flag === "--dry-run") {
       dryRun = true;
     } else if (flag === "--json") {
@@ -170,6 +174,7 @@ export function parseArgs(
     floating,
     pin,
     allowExternalRoots,
+    strictSecrets,
     dryRun,
     jsonOut,
     target,
@@ -389,7 +394,24 @@ if (opts.command === "purge") {
 }
 
 if (opts.dryRun) {
-  const scanned = scanWorkspace(opts.root);
+  const scanned = scanWorkspace(opts.root, { strictSecrets: opts.strictSecrets });
+  const stage2RedactedCount = scanned.stage2RedactedCount || 0;
+  const stage2RedactedFiles = Array.isArray(scanned.stage2RedactedFiles) ? scanned.stage2RedactedFiles : [];
+  const stage2Findings = Array.isArray(scanned.stage2Findings)
+    ? scanned.stage2Findings.map((f) => ({
+        path: f.path,
+        line: f.line,
+        score: f.score,
+        severity: f.severity,
+        maskedToken: f.maskedToken,
+      }))
+    : [];
+  const strictSecretsMode = Boolean(scanned.strictSecrets ?? opts.strictSecrets);
+  const isStage2Redact = (severity) => {
+    const sev = String(severity || "").toLowerCase();
+    return sev === "block" || sev === "redact" || sev === "redacted" || sev === "high" || sev === "critical";
+  };
+  const stage2WarnCount = stage2Findings.filter((f) => !isStage2Redact(f.severity)).length;
   const FREE_PLAN_LIMIT_BYTES = 10 * 1024 * 1024;
   const exceedsFreeLimit = scanned.totalBytes > FREE_PLAN_LIMIT_BYTES;
   const warnings = [];
@@ -435,6 +457,10 @@ if (opts.dryRun) {
           skipped_by_reason: scanned.skippedByReason,
           blocked_secret_files: scanned.blockedSecretFiles,
           blocked_prod_secret_files: scanned.blockedProductionFiles,
+          strict_secrets: strictSecretsMode,
+          stage2_redacted_count: stage2RedactedCount,
+          stage2_redacted_files: stage2RedactedFiles,
+          stage2_findings: stage2Findings,
           warnings,
           files: fileList,
         },
@@ -450,6 +476,7 @@ if (opts.dryRun) {
         `  Workspace ID   : ${scanned.workspaceId}`,
         `  Would sync     : ${fileList.length} files (${formatBytes(scanned.totalBytes)} pure text)`,
         `  Secrets blocked: ${scanned.skippedSecrets} (path=${scanned.skippedByReason.secret_path}, content=${scanned.skippedByReason.secret_content}, prod_source=${scanned.blockedProductionFiles.length})`,
+        `  Stage 2 guard  : ${stage2RedactedCount} redacted, ${stage2RedactedFiles.length} file(s), ${stage2WarnCount} warning(s), mode=${strictSecretsMode ? "strict" : "default"}`,
         `  Ignored/Skipped: gitignore=${scanned.skippedByReason.gitignore}, nanovecignore=${scanned.skippedByReason.nanovecignore}, default_dirs=${scanned.skippedByReason.skipped_dir}, binary=${scanned.skippedByReason.binary}, non_utf8=${scanned.skippedByReason.non_utf8}, >512KB=${scanned.skippedByReason.too_large}`,
       ].join("\n") + "\n"
     );
@@ -463,6 +490,14 @@ if (opts.dryRun) {
       process.stdout.write("\nBlocked secret files (NEVER uploaded):\n");
       for (const b of scanned.blockedSecretFiles) {
         process.stdout.write(`  [BLOCKED] ${b.path} (${b.reason})\n`);
+      }
+    }
+    if (stage2Findings.length > 0) {
+      process.stdout.write("\nStage 2 secret guard findings (masked):\n");
+      for (const f of stage2Findings) {
+        const tag = isStage2Redact(f.severity) ? "[REDACT]" : "[WARN]";
+        const scoreStr = Number(f.score ?? 0).toFixed(4);
+        process.stdout.write(`  ${tag} ${f.path}:${f.line} score=${scoreStr} token=${f.maskedToken}\n`);
       }
     }
     process.stdout.write("\nFiles that would be synced:\n");
@@ -485,6 +520,7 @@ const session = new McpSession({
   apiKey: opts.apiKey,
   profile: opts.profile,
   allowExternalRoots: opts.allowExternalRoots,
+  strictSecrets: opts.strictSecrets,
 });
 
 process.stderr.write(

@@ -407,6 +407,7 @@ export class McpSession {
     allowExternalRoots = false,
     autoBindRoot = false,
     autoBindOptions = {},
+    strictSecrets = process.env.NANOVEC_STRICT_SECRETS === "1",
   }) {
     this.autoBindRoot = Boolean(autoBindRoot);
     this.autoBindOptions = autoBindOptions && typeof autoBindOptions === "object" ? autoBindOptions : {};
@@ -414,7 +415,14 @@ export class McpSession {
     this.localDeltasByRoot = new Map();
     this.indexStateReportedRoots = new Set();
     this.profile = normalizeProfile(profile);
-    this.cloud = new CloudClient({ apiUrl, apiKey, profile: this.profile, clientVersion: CLIENT_VERSION });
+    this.strictSecrets = Boolean(strictSecrets);
+    this.cloud = new CloudClient({
+      apiUrl,
+      apiKey,
+      profile: this.profile,
+      clientVersion: CLIENT_VERSION,
+      strictSecrets: this.strictSecrets,
+    });
     this.localDelta = new LocalSessionDelta();
 
     if (this.autoBindRoot) {
