@@ -11,7 +11,7 @@ const MAX_FILE_BYTES = 512 * 1024;
 // IMPORTANT: Bump SCANNER_VERSION whenever secret-detection rules, blocked paths,
 // or file-inclusion filters change so stale disk/in-process scan caches are invalidated
 // and previously cached "safe" files are re-scanned under the new rules.
-export const SCANNER_VERSION = 12;
+export const SCANNER_VERSION = 13;
 export const STAGE2_WARN_THRESHOLD = 0.55;
 export const STAGE2_REDACT_THRESHOLD = 0.85;
 const SKIP_DIRS = new Set([

@@ -22,8 +22,8 @@ const PKG_VERSION = JSON.parse(
   fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-test("CLIENT_VERSION and CLI --version match package.json (0.9.41)", () => {
-  assert.equal(PKG_VERSION, "0.9.41");
+test("CLIENT_VERSION and CLI --version match package.json (0.9.42)", () => {
+  assert.equal(PKG_VERSION, "0.9.42");
   assert.equal(CLIENT_VERSION, PKG_VERSION);
   const cliOut = execFileSync(
     process.execPath,

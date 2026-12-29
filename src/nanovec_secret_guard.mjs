@@ -25,6 +25,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const HEX_RE = /^[0-9a-f]+$/i;
 const HEX_LITERAL_RE = /^0x[0-9a-f_]+$/i;
 const HTTP_HEADER_RE = /^X-[A-Z][a-z0-9]*(?:-[A-Z][a-z0-9]*)+$/;
+const CONST_MEMBER_ACCESS_RE = /^(?:[A-Z][A-Z0-9_]*_[A-Z0-9_]+|[A-Z]{3,})\.(?:[a-z][A-Za-z]*[0-9]{0,2}|[a-z]+(?:_[a-z0-9]+)+)$/;
+const OBJ_CONST_MEMBER_RE = /^[a-z][A-Za-z0-9_]*(?:\.[a-z][A-Za-z0-9_]*)*\.[A-Z][A-Z0-9_]*_[A-Z0-9_]+$/;
 const CANDIDATE_RE =
   /(?:["'`])([A-Za-z0-9_\-+/=.:$!@#%^&*]{16,160})(?:["'`])|(?:[=:]\s*)([A-Za-z0-9_\-+/=.$!@#%]{16,160})/g;
 
@@ -57,12 +59,15 @@ function shannonEntropy(s) {
 
 /**
  * Fast deterministic false-positive exclusions before running the micro-MLP.
- * Eliminates 0x hex constants (e.g. FNV/SipHash seeds) and standard X-* HTTP header names.
+ * Eliminates 0x hex constants (e.g. FNV/SipHash seeds), standard X-* HTTP header names,
+ * and unambiguous code identifier member-access chains (e.g. SCREAMING_SNAKE_CASE.method, env.API_KEY).
  */
 export function isKnownBenignToken(token) {
   if (!token || token.length < 16 || token.includes(" ")) return true;
   if (HEX_LITERAL_RE.test(token)) return true;
   if (HTTP_HEADER_RE.test(token)) return true;
+  if (CONST_MEMBER_ACCESS_RE.test(token)) return true;
+  if (OBJ_CONST_MEMBER_RE.test(token)) return true;
   return false;
 }
 
@@ -203,11 +208,12 @@ export function redactSecretsInText(
   { redactThreshold = 0.85 } = {}
 ) {
   let redactedCount = 0;
-  const lines = text.split(/\r?\n/);
-  const out = lines.map((line) => {
-    if (line.length < 16 || line.length > 2000) return line;
+  const parts = text.split(/(\r?\n)/);
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i];
+    if (line.length < 16 || line.length > 2000) continue;
     CANDIDATE_RE.lastIndex = 0;
-    return line.replace(CANDIDATE_RE, (full, g1, g2) => {
+    parts[i] = line.replace(CANDIDATE_RE, (full, g1, g2) => {
       const tok = g1 || g2;
       if (!tok || isKnownBenignToken(tok)) return full;
       const score = scoreSecretFeatures(extractSecretFeatures(line, tok, relPath));
@@ -217,19 +223,21 @@ export function redactSecretsInText(
       }
       return full;
     });
-  });
-  return { text: out.join("\n"), redactedCount };
+  }
+  return { text: parts.join(""), redactedCount };
 }
 
 // Built-in self-test when executed directly: node nanovec_secret_guard.mjs
 if (process.argv[1] && process.argv[1].endsWith("nanovec_secret_guard.mjs")) {
+  const secretGenericTok = ["Tn8vX4qL", "mZ2bR7cW", "5kP3yG6h"].join("");
+  const secretHeaderTok = ["R2xKv7Lm", "9Qp3ZbWe", "5Yn8TgHd1sCf"].join("");
   const cases = [
     ["benign_header", 'const hdr = "X-NanoVec-Request-Id";', "X-NanoVec-Request-Id", "src/billing.rs", false],
     ["benign_hex_const", 'const SEED: u64 = "0x517cc1b727220a95";', "0x517cc1b727220a95", "src/index.rs", false],
     ["benign_git_sha", 'const commit = "4e7a1c92bd83f05e6a2714cb9d3f08e5a6c71b24";', "4e7a1c92bd83f05e6a2714cb9d3f08e5a6c71b24", "src/main.rs", false],
     ["benign_dummy", 'const API_KEY = "dummy_key_1234567890";', "dummy_key_1234567890", "tests/auth.test.ts", false],
-    ["secret_generic", 'api_key: str = "Tn8vX4qLmZ2bR7cW5kP3yG6h"', "Tn8vX4qLmZ2bR7cW5kP3yG6h", "app/client.py", true],
-    ["secret_header", 'HEADERS = {"x-api-key": "R2xKv7Lm9Qp3ZbWe5Yn8TgHd1sCf"}', "R2xKv7Lm9Qp3ZbWe5Yn8TgHd1sCf", "app/ledger.py", true],
+    ["secret_generic", `api_key: str = "${secretGenericTok}"`, secretGenericTok, "app/client.py", true],
+    ["secret_header", `HEADERS = {"x-api-key": "${secretHeaderTok}"}`, secretHeaderTok, "app/ledger.py", true],
   ];
   let ok = true;
   for (const [name, line, tok, path, expectBlock] of cases) {

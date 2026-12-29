@@ -41,11 +41,13 @@ if (updateFile(pkgPath, (s) => s.replace(`"version": "${prevVersion}"`, `"versio
   changed.push("package.json");
 }
 
-// 2. antigravity-plugin/plugin.json
-const pluginJsonPath = path.join(REPO_ROOT, "antigravity-plugin", "plugin.json");
-if (fs.existsSync(pluginJsonPath)) {
-  if (updateFile(pluginJsonPath, (s) => s.replace(/"version":\s*"[^"]+"/, `"version": "${nextVersion}"`))) {
-    changed.push("antigravity-plugin/plugin.json");
+// 2. antigravity-plugin/plugin.json & .cursor-plugin/plugin.json
+for (const pluginDir of ["antigravity-plugin", ".cursor-plugin"]) {
+  const pluginJsonPath = path.join(REPO_ROOT, pluginDir, "plugin.json");
+  if (fs.existsSync(pluginJsonPath)) {
+    if (updateFile(pluginJsonPath, (s) => s.replace(/"version":\s*"[^"]+"/, `"version": "${nextVersion}"`))) {
+      changed.push(`${pluginDir}/plugin.json`);
+    }
   }
 }
 
@@ -74,7 +76,19 @@ if (fs.existsSync(clientTestPath)) {
   }
 }
 
-// 5. Optional server.json (MCP Registry)
+// 5. src/mcp_stdio.mjs fallback CLIENT_VERSION
+const mcpStdioPath = path.join(REPO_ROOT, "src", "mcp_stdio.mjs");
+if (fs.existsSync(mcpStdioPath)) {
+  if (
+    updateFile(mcpStdioPath, (s) =>
+      s.replace(/PKG_JSON\.version\s*\|\|\s*"[^"]+"/, `PKG_JSON.version || "${nextVersion}"`)
+    )
+  ) {
+    changed.push("src/mcp_stdio.mjs");
+  }
+}
+
+// 6. Optional server.json (MCP Registry)
 const serverJsonPath = path.join(REPO_ROOT, "server.json");
 if (fs.existsSync(serverJsonPath)) {
   if (
@@ -91,7 +105,7 @@ if (fs.existsSync(serverJsonPath)) {
   }
 }
 
-// 6. Optional external nanovec-pack mcp_config.json
+// 7. Optional external nanovec-pack mcp_config.json
 if (packConfigPath && fs.existsSync(packConfigPath)) {
   if (updateFile(packConfigPath, (s) => s.replace(/nanovec-mcp@[0-9A-Za-z._-]+/g, `nanovec-mcp@${nextVersion}`))) {
     changed.push(packConfigPath);

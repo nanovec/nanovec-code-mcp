@@ -426,3 +426,67 @@ test("End-to-end CloudClient & McpSession sync uploads Stage 2 redacted content 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("Stage 2 regression: SCREAMING_SNAKE_CASE.method and env.CONSTANT identifier chains are never redacted while dot-delimited secrets stay detected", () => {
+  const codeLines = [
+    "const authMatch = AUTH_PREFIX_VAL_RE.exec(val);",
+    "const hasAuthPrefix = AUTH_PREFIX_VAL_RE.test(val);",
+    'const apiKey = resolveApiKey({ envKey: env.NANOVEC_API_KEY || "" });',
+    "const parsed = CONFIG_SCHEMA_V2.safeParse(input);",
+    "",
+  ].join("\n");
+
+  assert.equal(isKnownBenignToken("AUTH_PREFIX_VAL_RE.exec"), true);
+  assert.equal(isKnownBenignToken("AUTH_PREFIX_VAL_RE.test"), true);
+  assert.equal(isKnownBenignToken("env.NANOVEC_API_KEY"), true);
+  assert.equal(isKnownBenignToken("CONFIG_SCHEMA_V2.safeParse"), true);
+
+  assert.deepEqual(scanTextForSecrets(codeLines, "src/scanner.mjs"), []);
+  const red = redactSecretsInText(codeLines, "src/scanner.mjs");
+  assert.equal(red.redactedCount, 0);
+  assert.equal(red.text, codeLines);
+
+  // Dot-delimited real secrets (e.g. random key.secret pairs and JWT-like tokens) must NOT be exempted
+  const dotSecret = ["AbCd12Ef34Gh56Ij", "k9m2p7q4r8v1w3x5"].join(".");
+  const upperDotSecret = ["XK9M2P7Q4R8W", "a9f3k2m8x4z7q1"].join(".");
+  assert.equal(isKnownBenignToken(dotSecret), false);
+  assert.equal(isKnownBenignToken(upperDotSecret), false);
+  const dotRed = redactSecretsInText(`const clientCred = "${dotSecret}";\n`, "src/client.ts");
+  assert.equal(dotRed.redactedCount, 1);
+  assert.equal(dotRed.text, 'const clientCred = "[REDACTED_SECRET]";\n');
+
+  // src/nanovec_secret_guard.mjs itself must not be blocked by Stage 0
+  const guardSource = fs.readFileSync(GUARD_PATH, "utf8");
+  assert.equal(detectSecretContent(guardSource, "src/nanovec_secret_guard.mjs"), null);
+});
+
+test("Stage 2 redactSecretsInText preserves original CRLF and LF line endings when redacting", () => {
+  const rawSecret = ["Tn8vX4qL", "mZ2bR7cW", "5kP3yG6h"].join("");
+  const crlfInput = [
+    "export function connect() {",
+    `  const clientCred = "${rawSecret}";`,
+    "  return clientCred;",
+    "}",
+    "",
+  ].join("\r\n");
+
+  const crlfOut = redactSecretsInText(crlfInput, "src/client.ts");
+  assert.equal(crlfOut.redactedCount, 1);
+  assert.equal(
+    crlfOut.text,
+    [
+      "export function connect() {",
+      '  const clientCred = "[REDACTED_SECRET]";',
+      "  return clientCred;",
+      "}",
+      "",
+    ].join("\r\n")
+  );
+  assert.ok(!crlfOut.text.replace(/\r\n/g, "").includes("\n"), "CRLF input must not be converted to bare LF");
+
+  const lfInput = `const clientCred = "${rawSecret}";\nexport const ok = true;\n`;
+  const lfOut = redactSecretsInText(lfInput, "src/client.ts");
+  assert.equal(lfOut.redactedCount, 1);
+  assert.equal(lfOut.text, 'const clientCred = "[REDACTED_SECRET]";\nexport const ok = true;\n');
+  assert.ok(!lfOut.text.includes("\r\n"), "LF input must remain LF");
+});

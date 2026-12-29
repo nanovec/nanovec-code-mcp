@@ -346,6 +346,11 @@ test("C3-PASS: zero runtime dependencies, node: built-in imports only, and 4-way
   const mcpCfg = JSON.parse(fs.readFileSync(path.join(pluginDir, "mcp_config.json"), "utf8"));
   assert.equal(pluginJson.version, pkg.version);
   assert.ok(mcpCfg.mcpServers["nanovec-code"].args.includes(`nanovec-mcp@${pkg.version}`));
+  const cursorPluginPath = path.join(PKG_ROOT, ".cursor-plugin", "plugin.json");
+  if (fs.existsSync(cursorPluginPath)) {
+    const cursorPluginJson = JSON.parse(fs.readFileSync(cursorPluginPath, "utf8"));
+    assert.equal(cursorPluginJson.version, pkg.version);
+  }
   const serverJsonPath = path.join(REPO_ROOT, "server.json");
   if (fs.existsSync(serverJsonPath)) {
     const serverJson = JSON.parse(fs.readFileSync(serverJsonPath, "utf8"));
